@@ -299,8 +299,8 @@ typedef struct _WendyComNetStatus {
     uint32_t ble_profiles_supported; /* bit N corresponds to WendyComBleProfile N */
     bool has_espnow_supported;
     bool espnow_supported;
-    uint32_t espnow_effective_channel;
-    uint32_t espnow_active_links;
+    uint8_t espnow_effective_channel;
+    uint8_t espnow_active_links;
     uint32_t espnow_error; /* ESP-IDF error, zero when ready or disabled. */
 } WendyComNetStatus;
 
@@ -1659,7 +1659,7 @@ extern const pb_msgdesc_t WendyComMessage_msg;
 #define WendyComNetConfig_size                   50
 #define WendyComNetGetParams_size                0
 #define WendyComNetSetParams_size                52
-#define WendyComNetStatus_size                   175
+#define WendyComNetStatus_size                   169
 #define WendyComNetTopologyParams_size           17
 #define WendyComOpenChannel_size                 0
 #define WendyComPingParams_size                  0

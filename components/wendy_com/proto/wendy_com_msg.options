@@ -17,6 +17,10 @@ WendyComSyncTimeParams.response type:FT_CALLBACK
 WendyComEnrollmentResetParams.expected_device_id max_size:13
 WendyComEnrollmentResetParams.nonce_hex max_size:65
 
+# Channel numbers and active link counts fit in one byte on the firmware.
+WendyComNetStatus.espnow_effective_channel int_size:IS_8
+WendyComNetStatus.espnow_active_links int_size:IS_8
+
 WendyComNetTopologyPage.tenant max_size:16 fixed_length:true
 WendyComNetTopologyPage.device max_size:16 fixed_length:true
 WendyComNetTopologyRecord.device max_size:16
