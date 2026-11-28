@@ -24,7 +24,7 @@ head = r'''
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
-enum { WN_BLE = 2 };
+enum { WN_LAN = 1, WN_BLE = 2, WN_ESPNOW = 4 };
 struct wn_candidate { int port, medium; char address[64], device[37]; };
 struct wn_selection { struct wn_candidate candidates[1]; };
 struct wendy_pki_stream { int unused; };
@@ -58,6 +58,11 @@ static int reserve_candidate(struct peer_state *s, const struct wn_candidate *c)
  (void)s; (void)c; return candidate_ok ? 0 : -1;
 }
 static void *wendy_net_calloc(size_t n, size_t size) { return allocation_ok ? calloc(n,size) : NULL; }
+static int wn_espnow_connect(const struct wn_candidate *candidate, bool *connecting) {
+ assert(candidate->medium == WN_ESPNOW);
+ *connecting = true;
+ return 7;
+}
 static int64_t esp_timer_get_time(void) { return clock_us; }
 static int wnad_connect(const char *host, unsigned port, bool *connecting) {
  (void)host; (void)port; *connecting = true; return 7;
