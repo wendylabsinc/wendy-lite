@@ -204,7 +204,7 @@ static void cam_loop_task(void *arg)
             taskEXIT_CRITICAL(&s_lock);
             continue;
         }
-#if CONFIG_WENDY_SENSOR_LINK_ESP32S31_KORVO_1 || CONFIG_WENDY_SENSOR_LINK_MOSAICO
+#if CONFIG_WENDY_SENSOR_LINK_ESP32S31_KORVO_1 || CONFIG_WENDY_SENSOR_LINK_MOSAICO || CONFIG_WENDY_SENSOR_LINK_FIREBEETLE_P4
         if (channel_id == 0 && cam_capture_start() != ESP_OK) {
             ESP_LOGE(TAG, "camera capture could not start");
             taskENTER_CRITICAL(&s_lock);
@@ -217,7 +217,7 @@ static void cam_loop_task(void *arg)
             if (channel_id == 1) {
                 mic_stop();
             }
-#if CONFIG_WENDY_SENSOR_LINK_ESP32S31_KORVO_1 || CONFIG_WENDY_SENSOR_LINK_MOSAICO
+#if CONFIG_WENDY_SENSOR_LINK_ESP32S31_KORVO_1 || CONFIG_WENDY_SENSOR_LINK_MOSAICO || CONFIG_WENDY_SENSOR_LINK_FIREBEETLE_P4
             else {
                 cam_capture_stop();
             }
@@ -332,7 +332,7 @@ static void cam_loop_task(void *arg)
         if (channel_id == 1) {
             mic_stop();
         }
-#if CONFIG_WENDY_SENSOR_LINK_ESP32S31_KORVO_1 || CONFIG_WENDY_SENSOR_LINK_MOSAICO
+#if CONFIG_WENDY_SENSOR_LINK_ESP32S31_KORVO_1 || CONFIG_WENDY_SENSOR_LINK_MOSAICO || CONFIG_WENDY_SENSOR_LINK_FIREBEETLE_P4
         else {
             cam_capture_stop();
         }

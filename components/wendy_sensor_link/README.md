@@ -64,7 +64,7 @@ these timestamps do not provide precise capture timing or audio/video
 synchronization. That requires capture timestamps and a buffer queue that
 preserves them through transmission.
 
-Dependencies are pinned to `esp_video` 2.5.0 and `esp_codec_dev` 2.0.0-beta4.
+Dependencies are pinned to `esp_video` 2.6.0 and `esp_codec_dev` 2.0.0-beta4.
 The latter provides the ES8389 channel mapping and TDM APIs used here. The
 component uses those drivers directly, without a display/BSP dependency.
 
@@ -80,3 +80,34 @@ Host tests cover sender concurrency, frame lifetime, manifest formats,
 cancellation, and initialization rollback. They do not establish hardware
 capture quality, achieved frame rate, microphone routing, or sustained Wi-Fi
 throughput. Those require validation on the board.
+
+## FireBeetle P4 OV5647
+
+The opt-in `boards/dfr1172_firebeetle_camera.cfg` profile enables an OV5647
+on the DFR1172's 15-pin MIPI-CSI connector. Sensor control uses GPIO7 (SDA)
+and GPIO8 (SCL), shared with the header, with onboard pull-ups. The module
+provides its own input clock; no extra clock wire is needed. Do not enable
+this profile alongside another owner of I2C port 0. This profile is RGB-only;
+combining thermal sensors requires explicit shared-bus/source composition.
+
+The sensor supplies 800x640 RAW8; the P4 ISP converts to RGB565 and the
+hardware encoder produces MJPEG at quality 70. The manifest advertises the
+actual dimensions and leaves FPS unspecified (transport dependent). Capture
+starts on subscription and stops on unsubscribe. A failed camera init leaves
+Wendy device management available without advertising a phantom camera.
+
+Build with ESP-IDF 6.0.3:
+
+```sh
+cd samples/firebeetle_camera
+idf.py reconfigure build
+wendy run --device wendy-lite:/dev/cu.YOUR_PORT --detach --yes
+wendy device camera list --device wendy-lite:/dev/cu.YOUR_PORT
+wendy device camera view --device wendy-lite:/dev/cu.YOUR_PORT
+```
+
+Native apps can select the same overlay and call `wendy_sensor_link_init()`
+before `wendy_core_init()`. The driver lives in the SDK component, not in
+`app_main`. The headless profile remains opt-in to camera support. The shared
+`esp_video` dependency is upgraded to 2.6.0; S31 camera hardware needs
+regression validation with this version.

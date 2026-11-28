@@ -4,7 +4,7 @@
 #endif
 #include "esp_log.h"
 
-#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3 || CONFIG_WENDY_SENSOR_LINK_ESP32S31_KORVO_1
+#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3 || CONFIG_WENDY_SENSOR_LINK_ESP32S31_KORVO_1 || CONFIG_WENDY_SENSOR_LINK_FIREBEETLE_P4
 #include "wendy_sensor_link.h"
 #endif
 #if CONFIG_WENDY_DISPLAY_ESP32S31_KORVO_1
@@ -39,7 +39,7 @@ void app_main(void)
     void wendy_net_sensor_probe_init(void);
     wendy_net_sensor_probe_init();
 #endif
-#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3 || CONFIG_WENDY_SENSOR_LINK_ESP32S31_KORVO_1
+#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3 || CONFIG_WENDY_SENSOR_LINK_ESP32S31_KORVO_1 || CONFIG_WENDY_SENSOR_LINK_FIREBEETLE_P4
     // Reserve sensor DMA memory before networking fragments the internal heap.
     esp_err_t err = wendy_sensor_link_init();
     if (err != ESP_OK) {

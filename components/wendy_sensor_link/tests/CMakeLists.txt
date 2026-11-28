@@ -51,3 +51,16 @@ foreach(board korvo xiao mosaico)
 endforeach()
 target_compile_definitions(korvo_sender_test PRIVATE CONFIG_WENDY_SENSOR_LINK_ESP32S31_KORVO_1=1)
 target_compile_definitions(mosaico_sender_test PRIVATE CONFIG_WENDY_SENSOR_LINK_MOSAICO=1)
+
+# Compile the actual P4 sender branch and validate camera-only manifest and
+# buffer ownership when a subscriber cancels a pending frame.
+add_executable(firebeetle_sender_test sensor_link_test.c
+    ../src/wendy_sensor_link.c ../src/cam_loop.c)
+target_include_directories(firebeetle_sender_test PRIVATE stubs ../include ../src
+    ../../wendy_core/include ../../wendy_com/include ../../nanopb)
+target_compile_definitions(firebeetle_sender_test PRIVATE CONFIG_WENDY_SENSOR_LINK_FIREBEETLE_P4=1)
+target_compile_options(firebeetle_sender_test PRIVATE -UNDEBUG -Wall -Wextra -Werror -Wno-unused-parameter)
+foreach(scenario manifest_camera_only camera_frame_lifetime stream_begin_failure stats_capture_failure)
+    add_test(NAME firebeetle_${scenario} COMMAND firebeetle_sender_test ${scenario})
+    set_tests_properties(firebeetle_${scenario} PROPERTIES TIMEOUT 5)
+endforeach()
