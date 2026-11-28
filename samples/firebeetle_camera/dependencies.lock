@@ -292,6 +292,22 @@ dependencies:
       path: components/mbedtls
       type: git
     version: 37953195672cbc7502b06fc845fc9219627f31fd
+  mushbraindave/esp_cam_sensor_imx:
+    component_hash: 0b563f169be4677e0a78a74646144154601ea425160b173d217eab57c5496040
+    dependencies:
+    - name: espressif/esp_cam_sensor
+      registry_url: https://components.espressif.com
+      require: private
+      version: ^2.4
+    - name: idf
+      require: private
+      version: '>=5.4'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    targets:
+    - esp32p4
+    version: 0.4.0
   nanopb:
     dependencies: []
     source:
@@ -638,6 +654,7 @@ direct_dependencies:
 - espressif/led_strip
 - espressif/mdns
 - idf
+- mushbraindave/esp_cam_sensor_imx
 - nanopb
 - wendy_app_usb
 - wendy_babel
@@ -665,6 +682,6 @@ direct_dependencies:
 - wendy_wasi_shim
 - wendy_wasm
 - wendy_wifi
-manifest_hash: 595d0f7ebbbc17517bca947e05f0395d592e2b0bced1ba482005f0ad9182f056
+manifest_hash: 951edab60ef908cb318b5875eb968f006896af8a1f663924ac8574aac42294e1
 target: esp32p4
 version: 3.0.0

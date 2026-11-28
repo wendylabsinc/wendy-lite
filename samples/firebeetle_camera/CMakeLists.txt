@@ -10,6 +10,14 @@ set(SDKCONFIG_DEFAULTS
     "${WENDY_LITE_PATH}/boards/dfr1172_firebeetle_native.defaults"
     "${WENDY_LITE_PATH}/boards/dfr1172_firebeetle_camera.defaults"
     "${CMAKE_BINARY_DIR}/camera-config/paths.defaults")
+option(FIREBEETLE_IMX219 "Build for Pi Camera V2 / IMX219" OFF)
+if(FIREBEETLE_IMX219)
+    list(APPEND SDKCONFIG_DEFAULTS "${WENDY_LITE_PATH}/boards/dfr1172_firebeetle_imx219.defaults")
+endif()
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 idf_build_set_property(MINIMAL_BUILD ON)
+if(FIREBEETLE_IMX219)
+    idf_build_set_property(ESP_IPA_JSON_CONFIG_FILE_PATH
+        "${CMAKE_CURRENT_LIST_DIR}/managed_components/mushbraindave__esp_cam_sensor_imx/sensors/imx219/cfg/imx219_default.json" APPEND)
+endif()
 project(firebeetle_camera)
