@@ -21,6 +21,7 @@
 #include "wendy_net_carrier.h"
 #include "wendy_net_packet_queue.h"
 #include "actor_driver.h"
+#include "espnow_carrier.h"
 #include "wendy_net_agent.h"
 #if CONFIG_WENDY_NET
 #include "wendy_net.h"
@@ -188,6 +189,9 @@ static _Atomic(TaskHandle_t) identity_task;
 static atomic_uint runtime_state = WendyComNetState_WENDY_COM_NET_OFF;
 static atomic_uint runtime_error;
 static WendyComNetConfig applied_config;
+static atomic_uint espnow_runtime_channel, espnow_runtime_error, espnow_runtime_links;
+static unsigned espnow_effective_channel;
+static int64_t espnow_retry_at, espnow_channel_at;
 static void lifecycle_poll(void);
 static pthread_mutex_t state_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct topology_query *topology_query;
@@ -1258,6 +1262,8 @@ static int update_listener(struct peer_state *s, const char *tenant, const char 
 }
 static void close_session(struct peer_state *s, int candidate)
 {
+    if (s->candidate.medium == WN_ESPNOW)
+        wn_espnow_clear_link_rate(s);
     candidate = s->candidate_held ? s->candidate_index : -1;
     /* Candidate failure history belongs to failed connection attempts. A
      * ready carrier retirement, duplicate skip, cancellation or net-off is not
@@ -1389,6 +1395,8 @@ static bool medium_available(struct peer_state *root, enum wn_medium medium)
         return false;
     if (medium == WN_BLE)
         return root->config.ble && active < root->config.ble_links;
+    if (medium == WN_ESPNOW)
+        return root->config.espnow && wn_espnow_listener() >= 0;
     if (medium == WN_NAN)
         return false; /* No NAN runtime in this delivery. */
     return root->config.infrastructure_wifi && active < root->config.wifi_links;
@@ -1398,6 +1406,8 @@ static bool medium_available(struct peer_state *root, enum wn_medium medium)
         return false;
     if (medium == WN_BLE)
         return root->config.ble && used.ble < root->config.ble_links;
+    if (medium == WN_ESPNOW)
+        return root->config.espnow && wn_espnow_listener() >= 0;
     return medium == WN_LAN && root->config.infrastructure_wifi &&
            used.lan < root->config.wifi_links;
 #endif
@@ -1554,6 +1564,10 @@ static int setup_hello(struct peer_state *link)
 {
     if (link->framed)
         return 0;
+    unsigned local_rate = link->candidate.medium == WN_ESPNOW
+                              ? wn_espnow_rate_limit(node_root(link)->config.espnow_rate)
+                              : 0;
+    unsigned remote_rate = 1;
     if (!link->hello_started) {
         link->connection = wendy_pki_net_take(link->tls_setup, &link->identity);
         link->tls_setup = NULL;
@@ -1584,7 +1598,7 @@ static int setup_hello(struct peer_state *link)
                                        link->authenticated_peer))
             return -1;
         if (!link->operator_peer) {
-            int n = wn_router_hello_write(link->identity.device, link->authenticated_peer,
+            int n = wn_router_hello_write(link->identity.device, link->authenticated_peer, local_rate,
                                           link->control + 4, PEER_CONTROL_BYTES - 4);
             if (n < 0)
                 return -1;
@@ -1650,8 +1664,8 @@ static int setup_hello(struct peer_state *link)
                 return -1;
             return 1;
         }
-        if (wanted == 4 || wn_router_hello_check(link->control + 4, wanted - 4,
-                                                 link->identity.device, link->authenticated_peer))
+        if (wanted == 4 || wn_router_hello_check(link->control + 4, wanted - 4, link->identity.device,
+                                                link->authenticated_peer, &remote_rate))
             return -1;
     }
     struct wnc_io io = {.context = link, .read = carrier_read, .write = carrier_write};
@@ -1662,7 +1676,17 @@ static int setup_hello(struct peer_state *link)
     link->carrier.stall_timeout_us = INT64_C(30000000);
     link->carrier.frame_timeout_us = INT64_C(90000000);
     link->carrier.priority_reserve = 2048;
+    if (link->candidate.medium == WN_ESPNOW && link->tls_channel->input.storage) {
+        link->carrier.batch_ip = true;
+        wendy_pki_retain_input_record(link->connection, WNC_IP_BATCH_BYTES + 256);
+    }
     link->framed = true;
+    if (local_rate) {
+        unsigned rate = local_rate < remote_rate ? local_rate : remote_rate;
+        wn_espnow_set_link_rate(link, link->candidate.address, rate);
+        ESP_LOGI(TAG, "ESP-NOW authenticated peer rate: %u Mbit/s (local %u, remote %u)",
+                 rate, local_rate, remote_rate);
+    }
     return 0;
 }
 static int advance_setup(struct peer_state *link, int64_t now)
@@ -1719,6 +1743,23 @@ static int advance_setup(struct peer_state *link, int64_t now)
     }
     return 1;
 }
+static struct wna_channel *allocate_carrier_channel(const struct wn_candidate *candidate)
+{
+    enum { ESPNOW_IO_BYTES = 6 * 1024 };
+    if (candidate->medium == WN_ESPNOW &&
+        wendy_net_memory_scope_current().placement == WENDY_NET_MEMORY_EXTERNAL) {
+        struct wna_channel *channel = wendy_net_calloc(1, sizeof *channel + 2 * ESPNOW_IO_BYTES);
+        if (channel) {
+            uint8_t *storage = (uint8_t *)(channel + 1);
+            channel->input.storage = storage;
+            channel->output.storage = storage + ESPNOW_IO_BYTES;
+            channel->input.capacity = channel->output.capacity = ESPNOW_IO_BYTES;
+            return channel;
+        }
+    }
+    return wendy_net_calloc(1, sizeof(struct wna_channel));
+}
+
 static void begin_setup(struct peer_state *link, const struct wn_candidate *candidate, int fd)
 {
 #if !WENDY_NET_NON_TRANSIT && CONFIG_WENDY_NET_BLE
@@ -1756,7 +1797,7 @@ static void begin_setup(struct peer_state *link, const struct wn_candidate *cand
         }
     }
 #endif
-    link->tls_channel = index >= 0 ? wendy_net_calloc(1, sizeof *link->tls_channel) : NULL;
+    link->tls_channel = index >= 0 ? allocate_carrier_channel(candidate) : NULL;
     uint64_t budget = UINT64_C(60000000);
 #if CONFIG_WENDY_NET_BLE
     /* S8 took 58 seconds for a valid cold handshake on the bench. Leave
@@ -1773,7 +1814,9 @@ static void begin_setup(struct peer_state *link, const struct wn_candidate *cand
     link->hello_in = link->hello_out = link->hello_size = 0;
     link->setup_connecting = false;
     if (index >= 0 && !link->setup_have_stream && fd < 0)
-        fd = wnad_connect(candidate->address, candidate->port, &link->setup_connecting);
+        fd = candidate->medium == WN_ESPNOW
+                 ? wn_espnow_connect(candidate, &link->setup_connecting)
+                 : wnad_connect(candidate->address, candidate->port, &link->setup_connecting);
     if (!link->setup_have_stream && fd >= 0 && !wnad_prepare_socket(fd)) {
         close(fd);
         fd = -1;
@@ -2019,6 +2062,7 @@ static int admit_link(struct peer_state *root, struct peer_state *link)
     ESP_LOGI(TAG, "authenticated carrier admitted: peer=%s medium=%s link=%llu active=%u",
              link->operator_peer ? link->operator_peer->principal : link->candidate.device,
              link->setup_have_stream            ? "BLE"
+             : link->candidate.medium == WN_ESPNOW ? "ESP-NOW"
              : link->candidate.medium == WN_NAN ? "NAN"
                                                 : "LAN",
              (unsigned long long)wnrs_link_id(link->router), active);
@@ -2075,9 +2119,9 @@ static struct peer_state *reclaim_victim(struct peer_state *root, enum wn_medium
     struct carrier_occupancy used;
     if (!carrier_occupancy(root, &used) || used.retiring)
         return NULL;
-    bool medium_full = medium == WN_BLE ? used.ble >= root->config.ble_links ||
-                                             !used.physical_ready
-                                       : used.lan >= root->config.wifi_links;
+    bool medium_full = (medium == WN_BLE &&
+                        (used.ble >= root->config.ble_links || !used.physical_ready)) ||
+                       (medium == WN_LAN && used.lan >= root->config.wifi_links);
     if ((medium == WN_BLE && !root->config.ble) ||
         (medium == WN_LAN && !root->config.infrastructure_wifi) || medium == WN_NAN ||
         (!medium_full && used.total < root->config.max_links))
@@ -2115,6 +2159,15 @@ static bool candidate_room(struct peer_state *root, enum wn_medium medium)
     return true;
 }
 #endif
+static bool espnow_outgoing_available(struct peer_state *root)
+{
+    unsigned outgoing = 0;
+    for (struct peer_state *link = root; link; link = link->next)
+        if (link->candidate.medium == WN_ESPNOW && !link->setup_server && !slot_free(link))
+            outgoing++;
+    return outgoing < root->config.espnow_links;
+}
+
 static int additional_candidate(struct peer_state *root, int64_t now, bool lan)
 {
     int best = -1;
@@ -2130,6 +2183,9 @@ static int additional_candidate(struct peer_state *root, int64_t now, bool lan)
         if (candidate->medium == WN_BLE && root->bootstrap_time)
             continue;
 #endif
+        if (candidate->medium == WN_ESPNOW &&
+            (!root->config.espnow || wn_espnow_listener() < 0 || !espnow_outgoing_available(root)))
+            continue;
         if (candidate->passive || (candidate->medium == WN_LAN && !lan))
             continue;
         if (!candidate->address[0] || now < candidate->seen_ms ||
@@ -2250,6 +2306,78 @@ static bool setup_in_flight(struct peer_state *root)
             return true;
     return false;
 }
+static void stop_espnow(struct peer_state *root)
+{
+    if (!espnow_effective_channel) {
+        if (espnow_retry_at)
+            wn_espnow_stop();
+        espnow_retry_at = 0;
+        return;
+    }
+    for (struct peer_state *link = root; link; link = link->next)
+        if (link->candidate.medium == WN_ESPNOW && !slot_free(link))
+            retire_link(link);
+    for (unsigned i = 0; i < WN_CANDIDATES; i++) {
+        struct wn_candidate *candidate = &root->selection->candidates[i];
+        if (candidate->medium == WN_ESPNOW) {
+            candidate->seen_ms = -30000;
+            if (!candidate->holds)
+                *candidate = (struct wn_candidate){0};
+        }
+    }
+    wn_espnow_stop();
+    espnow_effective_channel = 0;
+    atomic_store(&espnow_runtime_channel, 0);
+    atomic_store(&espnow_runtime_links, 0);
+}
+
+static void update_espnow(struct peer_state *root, const char *tenant,
+                          const char *device, int64_t now)
+{
+    unsigned previous_rate = root->config.espnow_rate;
+    bool changed = wn_settings_try_espnow(&root->config);
+    bool check_channel = now >= espnow_channel_at;
+    if (check_channel)
+        espnow_channel_at = now + 1000000;
+    unsigned channel = root->config.espnow_channel;
+    if (espnow_effective_channel &&
+        (!root->config.espnow || espnow_effective_channel != channel ||
+         previous_rate != root->config.espnow_rate ||
+         (check_channel && !wn_espnow_channel_live(channel)))) {
+        stop_espnow(root);
+        espnow_retry_at = now;
+    }
+    if (!root->config.espnow) {
+        stop_espnow(root);
+        atomic_store(&espnow_runtime_error, 0);
+    } else {
+        if (!espnow_effective_channel && now >= espnow_retry_at) {
+            espnow_retry_at = now + 1000000;
+            esp_err_t result = wn_espnow_start(channel);
+            atomic_store(&espnow_runtime_error, result);
+            if (result == ESP_OK) {
+                espnow_effective_channel = channel;
+                atomic_store(&espnow_runtime_channel, channel);
+                ESP_LOGI(TAG, "ESP-NOW carrier listening on channel %u", channel);
+            }
+        }
+        unsigned links = 0;
+        for (struct peer_state *link = root; link; link = link->next)
+            links += link->candidate.medium == WN_ESPNOW && atomic_load(&link->active);
+        atomic_store(&espnow_runtime_links, links);
+        wn_espnow_poll(tenant, device, root->clock_ready && medium_available(root, WN_ESPNOW),
+                       root->selection, now);
+    }
+    if (changed) {
+        pthread_mutex_lock(&state_lock);
+        applied_config.espnow = root->config.espnow && espnow_effective_channel != 0;
+        applied_config.espnow_channel = channel;
+        applied_config.espnow_links = root->config.espnow_links;
+        applied_config.espnow_rate = root->config.espnow_rate;
+        pthread_mutex_unlock(&state_lock);
+    }
+}
+
 static bool setup_capacity_available(struct peer_state *root)
 {
     unsigned pending = 0;
@@ -2377,6 +2505,29 @@ static bool ble_probe_available(struct peer_state *root)
 }
 #endif
 #endif
+static int pump_active_carrier(struct peer_state *link)
+{
+    int pumped = wnc_pump(&link->carrier, esp_timer_get_time(), receive_frame, link);
+    if (pumped <= 0 || link->candidate.medium != WN_ESPNOW || !wn_espnow_worker_active() ||
+        !link->tls_channel || link->setup_fd < 0 || link->setup_have_stream)
+        return pumped;
+
+    /* Refill/drain the small socket BIO while the radio worker can sustain
+     * traffic. Bound the batch per link and respect a crypto loan on any step. */
+    for (unsigned step = 0;
+         step < 3 && !link->failed && !wncrypto_borrowed(link->connection); ++step) {
+        int moved = wnad_channel_io(link->tls_channel, link->setup_fd, NULL);
+        if (moved < 0)
+            return WNC_IO;
+        int next = wnc_pump(&link->carrier, esp_timer_get_time(), receive_frame, link);
+        if (next < 0)
+            return next;
+        if (!next && !moved)
+            break;
+    }
+    return pumped;
+}
+
 static void router_run(struct peer_state *root)
 {
     unsigned busy_loops = 0;
@@ -2398,6 +2549,7 @@ static void router_run(struct peer_state *root)
         /* Read local mesh setup availability; TLS still establishes trust.
          * Public time is opportunistic and never a mesh admission prerequisite. */
         bootstrap_time_tick(root, !setup_in_flight(root));
+        update_espnow(root, tenant, device, now);
 #if CONFIG_WENDY_NET_BLE
         if (root->config.ble) {
             wble_mesh_scan_interest(ble_discovery_available(root));
@@ -2418,7 +2570,8 @@ static void router_run(struct peer_state *root)
             now = esp_timer_get_time();
             if (link->setup_waiting) {
 
-                if (lan_paused && link->candidate.medium == WN_LAN)
+                if ((lan_paused && link->candidate.medium == WN_LAN) ||
+                    (link->candidate.medium == WN_ESPNOW && wn_espnow_listener() < 0))
                     link->tls_state.cancel = true;
                 int pending = advance_setup(link, now);
                 if (pending < 0) {
@@ -2452,7 +2605,8 @@ static void router_run(struct peer_state *root)
                 progress |= io > 0;
             }
             bool lost =
-                link->candidate.medium == WN_LAN && (lan_paused || !wendy_wifi_is_connected());
+                (link->candidate.medium == WN_LAN && (lan_paused || !wendy_wifi_is_connected())) ||
+                (link->candidate.medium == WN_ESPNOW && wn_espnow_listener() < 0);
             bool live = identity_live(link, now);
             if (link->failed || !live || lost) {
                 ESP_LOGW(TAG, "carrier retired: peer=%s failed=%u identity_live=%u medium_lost=%u",
@@ -2473,7 +2627,7 @@ static void router_run(struct peer_state *root)
             if (now >= link->refresh_at && wendy_wifi_is_connected())
                 queue_clock(link);
 
-            int pumped = wnc_pump(&link->carrier, esp_timer_get_time(), receive_frame, link);
+            int pumped = pump_active_carrier(link);
             if (pumped < 0) {
                 struct wnc_timeout timeout;
                 if (pumped == WNC_TIMEOUT &&
@@ -2504,10 +2658,12 @@ static void router_run(struct peer_state *root)
         if (atomic_load(&root->node_active)) {
             service_app_query(root);
             pthread_mutex_lock(&state_lock);
-            size_t size = 0;
-            void *packet = wnpq_front(root->queue, &size);
-            if (packet) {
-                struct wnrs *router = any_router(root);
+            struct wnrs *router = any_router(root);
+            for (unsigned count = 0; count < 4; count++) {
+                size_t size = 0;
+                void *packet = wnpq_front(root->queue, &size);
+                if (!packet)
+                    break;
                 uint64_t outgoing = 0;
                 struct peer_state *link = NULL;
                 int result = 0;
@@ -2519,12 +2675,14 @@ static void router_run(struct peer_state *root)
                 /* A fragmented UDP burst can fill the smaller carrier queue
                  * while TLS is waiting to write. Keep the head in the sparse
                  * IP FIFO until admitted instead of silently losing a fragment. */
-                if (result != WNC_NOMEM && result != WNC_LIMIT) {
-                    if (result && link)
-                        link->failed = true;
-                    wnpq_drop(root->queue);
-                    progress = true;
-                }
+                if (result == WNC_NOMEM || result == WNC_LIMIT)
+                    break;
+                if (result && link)
+                    link->failed = true;
+                wnpq_drop(root->queue);
+                progress = true;
+                if (!link || !link->carrier.batch_ip || result)
+                    break;
             }
             pthread_mutex_unlock(&state_lock);
         }
@@ -2581,6 +2739,23 @@ static void router_run(struct peer_state *root)
             }
         }
 #endif
+        if (!accepted && root->clock_ready && setup_capacity_available(root) &&
+            setup_room(root) && medium_available(root, WN_ESPNOW)) {
+            struct wn_candidate radio = {.medium = WN_ESPNOW, .port = WN_ESPNOW_PORT,
+                                         .cost = WN_ESPNOW_COST};
+            int fd = wn_espnow_accept(&radio);
+            if (fd >= 0) {
+                accepted = true;
+                struct peer_state *link = reserve_slot(root);
+                if (!link)
+                    close(fd);
+                else {
+                    link->setup_have_stream = false;
+                    link->setup_server = true;
+                    begin_setup(link, &radio, fd);
+                }
+            }
+        }
         if (!accepted && lan && root->listener >= 0 && root->clock_ready &&
             setup_capacity_available(root) && setup_room(root) && medium_available(root, WN_LAN)) {
             struct sockaddr_in remote;
@@ -2664,9 +2839,16 @@ static void router_run(struct peer_state *root)
             wble_mesh_router_admission(ble_admission_available(root));
 #endif
 
+        /* A dedicated, radio-only data path can advance through more actor
+         * passes while PKI is idle. Other carriers and handshake work retain
+         * the shorter fairness interval. */
+        unsigned pass_budget = 8;
+        if (!root->config.ble && !root->config.infrastructure_wifi && !root->config.nan &&
+            wn_espnow_worker_active() && wendy_pki_work_idle())
+            pass_budget = 32;
         ++busy_loops;
-        if (!progress || busy_loops >= 8) {
-            bool quota = busy_loops >= 8;
+        if (!progress || busy_loops >= pass_budget) {
+            bool quota = busy_loops >= pass_budget;
             /* A ready descriptor/deadline can yield no protocol progress
              * (e.g. send ENOBUFS). Count those polls too: otherwise a zero
              * timeout loop can starve the lower-priority crypto worker. */
@@ -2679,6 +2861,13 @@ static void router_run(struct peer_state *root)
             FD_ZERO(&wr);
             int maximum = wnad_wake_fd();
             FD_SET(maximum, &rd);
+            int espnow_fd = wn_espnow_listener();
+            if (espnow_fd >= 0 && root->clock_ready && setup_capacity_available(root) &&
+                setup_room(root) && medium_available(root, WN_ESPNOW)) {
+                FD_SET(espnow_fd, &rd);
+                if (espnow_fd > maximum)
+                    maximum = espnow_fd;
+            }
             if (root->listener >= 0 && root->clock_ready && setup_capacity_available(root) &&
                 setup_room(root) && medium_available(root, WN_LAN)) {
                 FD_SET(root->listener, &rd);
@@ -2768,6 +2957,9 @@ static bool shutdown_step(struct peer_state *root)
     wnne_desire(&root->netif_effect, WNNE_REMOVED);
     poll_netif_effect(root);
     waiting |= !wnne_idle(&root->netif_effect);
+    stop_espnow(root);
+    espnow_retry_at = espnow_channel_at = 0;
+    atomic_store(&espnow_runtime_error, 0);
     close_listener(root);
     struct wnm_intent mdns_off = {0};
     mdns_collect(root, false, "", "");
@@ -3078,6 +3270,9 @@ void wn_peer_runtime_status(WendyComNetStatus *status)
     status->internal_bytes = (uint32_t)memory.internal_bytes;
     status->state = (WendyComNetState)atomic_load(&runtime_state);
     status->error_code = atomic_load(&runtime_error);
+    status->espnow_effective_channel = atomic_load(&espnow_runtime_channel);
+    status->espnow_error = atomic_load(&espnow_runtime_error);
+    status->espnow_active_links = atomic_load(&espnow_runtime_links);
     pthread_mutex_lock(&state_lock);
     status->has_applied = true;
     status->applied = applied_config;
