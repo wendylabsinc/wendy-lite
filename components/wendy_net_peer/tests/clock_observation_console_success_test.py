@@ -14,9 +14,11 @@ declarations = r"""
 #include <stdint.h>
 struct wcom_app_delegate;
 struct wcom_sensor_link_delegate;
+struct wcom_hosted_companion_delegate;
 struct wcom_operation { void (*func)(struct wcom_operation *); };
 void wcom_cmd_set_app_delegate(const struct wcom_app_delegate *);
 void wcom_cmd_set_sensor_link_delegate(const struct wcom_sensor_link_delegate *);
+void wcom_cmd_set_hosted_companion_delegate(const struct wcom_hosted_companion_delegate *);
 void wcom_stdio_init(void);
 void wcom_core_init(void);
 void wcom_agent_init(void);
@@ -49,6 +51,9 @@ void wcom_core_exec(struct wcom_operation *operation) {
 }
 void wcom_cmd_set_app_delegate(const struct wcom_app_delegate *delegate) { (void)delegate; }
 void wcom_cmd_set_sensor_link_delegate(const struct wcom_sensor_link_delegate *delegate) {
+    (void)delegate;
+}
+void wcom_cmd_set_hosted_companion_delegate(const struct wcom_hosted_companion_delegate *delegate) {
     (void)delegate;
 }
 int main(void) {
