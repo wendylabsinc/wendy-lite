@@ -31,6 +31,11 @@
 #include "wendy_net_peer.h"
 #endif
 
+#if CONFIG_IDF_TARGET_ESP32P4 && CONFIG_ESP_HOSTED_CP_TARGET_ESP32C6 && CONFIG_WENDY_WIFI_ENABLED
+#define WENDY_HOSTED_COMPANION_UPDATE 1
+#include "hosted_companion.h"
+#endif
+
 #if CONFIG_WENDY_WASM
 #include "wendy_wasm.h"
 #include "wendy_hal.h"
@@ -764,8 +769,11 @@ static WendyComResult com_conf_push_begin(size_t size, WendyComConfPushMode mode
         return WendyComResult_WENDY_COM_RESULT_UNKNOWN_ERROR;
     }
     s_conf_push_size = size;
-    s_conf_push_mode = wifi_only ? WENDY_CONF_WRITE_MODE_WIFI_ONLY : mode == WendyComConfPushMode_WENDY_COM_CONF_PUSH_MODE_UPDATE
-                     ? WENDY_CONF_WRITE_MODE_UPDATE : WENDY_CONF_WRITE_MODE_REPLACE;
+    if (wifi_only)
+        s_conf_push_mode = WENDY_CONF_WRITE_MODE_WIFI_ONLY;
+    else
+        s_conf_push_mode = mode == WendyComConfPushMode_WENDY_COM_CONF_PUSH_MODE_UPDATE
+                           ? WENDY_CONF_WRITE_MODE_UPDATE : WENDY_CONF_WRITE_MODE_REPLACE;
     return WendyComResult_WENDY_COM_RESULT_OK;
 }
 
@@ -1011,6 +1019,26 @@ esp_err_t wendy_core_init(void)
     /* Initialize hardware */
     init_hal();
 
+#if CONFIG_WENDY_NET_PEER
+    /* Load the saved radio policy before starting the radios and register
+     * the Wendy Net delegate before WendyCom accepts management commands. */
+    {
+        bool boot_ble, boot_wifi;
+        err = wendy_net_peer_boot_radios(&boot_ble, &boot_wifi);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "Wendy Net boot radios: %s", esp_err_to_name(err));
+            return WENDY_CORE_ERR_NET_STARTUP;
+        }
+#if CONFIG_WENDY_NET_SELECT_RADIO_AT_BOOT
+        err = set_boot_radios(boot_ble, boot_wifi);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "boot radio selection: %s", esp_err_to_name(err));
+            return WENDY_CORE_ERR_NET_STARTUP;
+        }
+#endif
+    }
+#endif
+
     /* Initialize main com infrastructure */
     static const struct wcom_app_delegate app_delegate = {
         .on_app_push_begin      = com_push_begin,
@@ -1029,29 +1057,18 @@ esp_err_t wendy_core_init(void)
         .on_get_build_info      = com_get_build_info,
     };
     wcom_set_app_delegate(&app_delegate);
+#if WENDY_HOSTED_COMPANION_UPDATE
+    static const struct wcom_hosted_companion_delegate radio_delegate = {
+        .on_get = hosted_companion_get,
+        .on_begin = hosted_companion_begin,
+        .on_write = hosted_companion_write,
+        .on_end = hosted_companion_end,
+        .on_abort = hosted_companion_abort,
+    };
+    wcom_set_hosted_companion_delegate(&radio_delegate);
+#endif
     wcom_start();
     wendy_core_wdt_start();
-
-#if CONFIG_WENDY_NET_PEER
-    /* The saved Wendy Net settings select the BLE profile and, with
-     * CONFIG_WENDY_NET_SELECT_RADIO_AT_BOOT, the radios to start. This must
-     * come before the BLE and Wi-Fi starts below. */
-    {
-        bool boot_ble, boot_wifi;
-        err = wendy_net_peer_boot_radios(&boot_ble, &boot_wifi);
-        if (err != ESP_OK) {
-            ESP_LOGE(TAG, "Wendy Net boot radios: %s", esp_err_to_name(err));
-            return err;
-        }
-#if CONFIG_WENDY_NET_SELECT_RADIO_AT_BOOT
-        err = set_boot_radios(boot_ble, boot_wifi);
-        if (err != ESP_OK) {
-            ESP_LOGE(TAG, "boot radio selection: %s", esp_err_to_name(err));
-            return err;
-        }
-#endif
-    }
-#endif
 
     /* Initialize the BLE transport (if enabled). Deliberately before WiFi and
      * not gated on it: a board with no credentials is exactly the case BLE
@@ -1110,10 +1127,22 @@ esp_err_t wendy_core_init(void)
     }
 
     const uint32_t internal = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
-    ESP_LOGI(TAG, "heap: internal free %zu, largest block %zu, min free %zu, psram free %zu",
+#if CONFIG_BT_ENABLED
+    const char *bluetooth_built_in = "yes";
+#else
+    const char *bluetooth_built_in = "no";
+#endif
+    ESP_LOGI(TAG, "heap: internal free %zu, largest block %zu, min free %zu, psram free %zu, Bluetooth built in: %s",
              heap_caps_get_free_size(internal), heap_caps_get_largest_free_block(internal),
              heap_caps_get_minimum_free_size(internal),
-             heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+             heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT), bluetooth_built_in);
+#if CONFIG_BT_ENABLED
+    /* Name the trade-off instead of taking it silently: see "Boards without
+     * PSRAM" in the README. */
+    if (!heap_caps_get_total_size(MALLOC_CAP_SPIRAM))
+        ESP_LOGW(TAG, "no PSRAM and Bluetooth built in: when active, Bluetooth shares internal RAM with TLS; "
+                      "boards/no-ble.defaults gives that RAM to Wi-Fi and TLS");
+#endif
 
     /* Last, as when the firmware main made these calls after
      * wendy_core_init(): the Bluetooth power command (also when the boot
@@ -1125,7 +1154,7 @@ esp_err_t wendy_core_init(void)
     err = wendy_net_peer_start();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Wendy Net start: %s", esp_err_to_name(err));
-        return err;
+        return WENDY_CORE_ERR_NET_STARTUP;
     }
 #endif
 

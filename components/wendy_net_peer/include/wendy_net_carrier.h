@@ -12,6 +12,7 @@
 /* Sparse FIFO classes share one existing allocation ceiling. */
 enum { WNC_ROUTE, WNC_METADATA, WNC_IP, WNC_CLASSES };
 #define WNC_CLASS_RESERVE 1536U
+#define WNC_IP_BATCH_BYTES 4050U
 
 enum {
     WNC_INVALID = -1,
@@ -34,7 +35,7 @@ struct wnc_carrier {
     struct wnc_frame *class_head[WNC_CLASSES], *class_tail[WNC_CLASSES];
     size_t class_bytes[WNC_CLASSES];
     unsigned class_frames[WNC_CLASSES], routing_limit;
-    bool fair, last_routing, last_metadata, operator_router;
+    bool fair, last_routing, last_metadata, operator_router, batch_ip;
     uint8_t *small, *body;
     size_t small_size, limit, control_limit, priority_reserve, queued, body_size, body_have;
     uint8_t header[5];
@@ -75,6 +76,10 @@ int wnc_enqueue_priority(struct wnc_carrier *, const void *, size_t, bool contro
  * authenticated control stream. TCP retransmission remains end-to-end. */
 int wnc_enqueue_packet(struct wnc_carrier *, const void *, size_t, uint32_t id);
 /* Receive: zero consumed, positive retain/retry this frame, negative error. */
+/* The receiver returns zero after accepting a frame, or a negative value
+ * to fail the carrier. A positive result keeps the same frame queued for
+ * the next pump and pauses further reads until the receiver accepts it. */
+enum { WNC_RECEIVE_DEFERRED = 1 };
 typedef int (*wnc_receive)(void *, const void *, size_t, bool control);
 /* Service both directions once.1 progress,0 would block,negative error.
  * receive may enqueue replies; it must not call pump/deinit recursively.

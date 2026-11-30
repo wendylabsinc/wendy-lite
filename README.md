@@ -25,14 +25,15 @@ For an opt-in C5/S3 PSRAM networking experiment, see the
 [network throughput qualification profile](docs/network-throughput-profile.md).
 
 [Wendy Net](docs/wendy-net.md) connects enrolled Lite devices to other devices
-and services in the same tenant over Wi-Fi or BLE. It is off by default.
+and services in the same tenant over Wi-Fi or BLE. Firmware with a supported
+carrier enables Wendy Net by default.
 C5 devices with PSRAM can route traffic between several peers; smaller C6 devices
 use one BLE or Wi-Fi connection through a neighbour. Applications can publish
 and browse mesh services, and existing management and SensorLink operations can
 use mesh connections. The XIAO ESP32S3, ESP32-S31 Korvo-1 and Mosaico profiles
 also include this interface alongside their physical sensors and management.
 ESP32-P4 board profiles include both carriers through their ESP-Hosted C6
-radio, with mesh state in PSRAM; runtime participation still starts disabled.
+radio, with mesh state in PSRAM.
 
 ## Optional WASM support
 
@@ -92,6 +93,21 @@ USB and Wi-Fi remain available, including Cloud access when enabled. The board
 will not advertise or accept connections over BLE, and WASM BLE exports are
 unavailable. The profile can be combined with `boards/wasm.defaults`; put
 `boards/no-ble.defaults` last.
+
+### Boards without PSRAM
+
+A board without PSRAM enrolls on the P-256 certificate chain and runs Wi-Fi,
+TLS and Bluetooth in internal RAM alone. Each TLS handshake, such as a
+SensorLink gateway or the Cloud broker connecting, needs a large block for a
+short time. With Bluetooth on, a busy board can fail those handshakes with
+`tls=-141` (out of memory).
+
+Choose the trade-off for the board's role. A sensor that is reached over
+Wi-Fi should append `boards/no-ble.defaults`; it then cannot be discovered or
+reached over BLE. A board that must stay reachable over BLE keeps Bluetooth
+and accepts fewer simultaneous TLS connections. At boot the firmware logs
+`Bluetooth built in: yes` or `Bluetooth built in: no` with its free internal
+heap, and warns when Bluetooth is compiled in on a board without PSRAM.
 
 ## Supported Hardware
 
