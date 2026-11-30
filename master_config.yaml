@@ -13,6 +13,11 @@ attributes:
     enum: ["6.0.3", "6.1"]
   idf_preview:
     type: boolean
+  espnow_companion:
+    type: boolean
+  espnow_companion_idf:
+    type: string
+    enum: ["6.0.3"]
   flash_size:
     type: size
     enum: [4MiB, 8MiB, 16MiB, 32MiB]
@@ -108,6 +113,20 @@ rules:
     set:
       idf_version: "6.0.3"
       idf_preview: false
+
+  # ESP-NOW companion: the radio of the FireBeetle 2 ESP32-P4 is an ESP32-C6
+  # that runs the espnow_companion firmware (tools/espnow-companion/build.sh).
+  # This firmware has its own ESP-IDF version: espnow_companion_idf must be
+  # the idf_version of build.sh.
+  - if: board == "dfr1172_firebeetle_2"
+    set:
+      espnow_companion: true
+  - else:
+    set:
+      espnow_companion: false
+  - if: espnow_companion
+    set:
+      espnow_companion_idf: "6.0.3"
 
   # The pinned WAMR release supports neither the C61 nor the S31 (see the
   # top-level CMakeLists.txt): native app only.
