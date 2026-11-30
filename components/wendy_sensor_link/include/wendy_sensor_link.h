@@ -8,8 +8,10 @@ extern "C" {
 #endif
 
 /* Initializes the selected board's sensors and registers the SensorLink
- * delegate. Call once before wendy_core_init() to reserve DMA memory before
- * networking starts. Available for CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3 or
+ * delegate. wendy_core_init() calls it before networking starts, to reserve
+ * DMA memory, so the firmware and the native apps do not call it themselves.
+ * A repeated call after a successful start does nothing. Available for
+ * CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3 or
  * CONFIG_WENDY_SENSOR_LINK_ESP32S31_KORVO_1 or CONFIG_WENDY_SENSOR_LINK_MOSAICO.
  * All three boards stream camera and microphone concurrently. Korvo audio is
  * stereo; Mosaico and XIAO audio is mono.
