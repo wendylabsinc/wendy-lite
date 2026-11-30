@@ -611,7 +611,7 @@ rules:
     sdkconfig: |
       CONFIG_SPIRAM=y
       CONFIG_SPIRAM_MODE_QUAD=y
-      CONFIG_SPIRAM_SPEED_40M=y
+      CONFIG_SPIRAM_SPEED_80M=y
       CONFIG_SPIRAM_BOOT_INIT=y
       CONFIG_SPIRAM_MEMTEST=y
       CONFIG_SPIRAM_IGNORE_NOTFOUND=y
@@ -651,7 +651,15 @@ rules:
       CONFIG_WENDY_SERVER_TASK_STACK_SIZE=16384
       CONFIG_WENDY_CLOUD_TASK_STACK_SIZE=16384
       CONFIG_LWIP_MAX_SOCKETS=24
+      # Keep enough TCP data in flight to cover the radio/companion round trip.
+      CONFIG_LWIP_TCP_SND_BUF_DEFAULT=16384
+      CONFIG_LWIP_TCP_WND_DEFAULT=16384
+      CONFIG_LWIP_TCP_RECVMBOX_SIZE=16
       CONFIG_SPI_FLASH_AUTO_SUSPEND=y
+
+      # Favor mesh/TLS throughput and sub-10 ms task wakeups on this PSRAM board.
+      CONFIG_COMPILER_OPTIMIZATION_PERF=y
+      CONFIG_FREERTOS_HZ=1000
 
   # boards/esp32c5_net_psram.defaults, WASM guest part. CONFIG_WENDY_NET_* here
   # is the WASM guest socket API (wendy_net component), not the Wendy Net mesh.
