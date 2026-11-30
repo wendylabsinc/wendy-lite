@@ -5,6 +5,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "wendy_core_sensor.h"
+#include "wendy_core_sensor_probe.h"
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>

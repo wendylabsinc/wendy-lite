@@ -19,7 +19,6 @@
 #include "wendy_cloud.h"
 #include "wendy_conf.h"
 #include "wendy_core.h"
-#include "wendy_sensor_link.h"
 #include "wendy_net_peer.h"
 #include "wendy_com_msg.pb.h"
 #include "wendy_pki_crypto.h"
@@ -545,11 +544,7 @@ void app_main(void)
               &lv_font_montserrat_28, COLOR_TEXT);
         bsp_display_unlock();
     }
-    mosaico_diagnostics_stage("starting SensorLink", ESP_OK);
-    esp_err_t sensor_result = wendy_sensor_link_init();
-    if (sensor_result != ESP_OK) {
-        ESP_LOGW(TAG, "SensorLink unavailable: %s", esp_err_to_name(sensor_result));
-    }
+    /* wendy_core_init() starts SensorLink first, before networking. */
     mosaico_diagnostics_stage("starting Wendy services", ESP_OK);
     esp_err_t result = wendy_core_init();
     if (result != ESP_OK) {
