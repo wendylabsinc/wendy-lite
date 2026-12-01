@@ -551,10 +551,10 @@ jobs:
       id-token: write   # required for GCP workload-identity federation
     steps:
       # Checked out for catalog.json, which drives the loop below.
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Authenticate to Google Cloud
-        uses: google-github-actions/auth@v2
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2.1.13
         with:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
@@ -566,14 +566,14 @@ jobs:
       # reviewed code: WendyOS-Builder main as of 2026-11-27. To update, set
       # ref to the new full commit SHA from that repository.
       - name: Check out publisher tool
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: wendylabsinc/WendyOS-Builder
           ref: 95b3a55df40e237cf8dee359d3200cd9c1e788d7
           path: builder
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: builder/tools/publisher/go.mod
           cache-dependency-path: builder/tools/publisher/go.sum
@@ -584,7 +584,7 @@ jobs:
           go build -o "$RUNNER_TEMP/publisher" .
 
       - name: Download all artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
 
       - name: Publish firmware to GCS
         env:
