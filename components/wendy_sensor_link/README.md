@@ -106,8 +106,9 @@ wendy device camera list --device wendy-lite:/dev/cu.YOUR_PORT
 wendy device camera view --device wendy-lite:/dev/cu.YOUR_PORT
 ```
 
-Native apps can select the same overlay and call `wendy_sensor_link_init()`
-before `wendy_core_init()`. The driver lives in the SDK component, not in
+`wendy_core_init()` starts the camera before networking, in the firmware and
+in native apps built with the same configuration: they do not call
+`wendy_sensor_link_init()`. The driver lives in the SDK component, not in
 `app_main`. The headless profile remains opt-in to camera support. The shared
 `esp_video` dependency is upgraded to 2.6.0; S31 camera hardware needs
 regression validation with this version.
