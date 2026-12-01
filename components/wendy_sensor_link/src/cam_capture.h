@@ -29,6 +29,17 @@ extern "C" {
  * the driver is already up, so every consumer module can call it. */
 esp_err_t cam_capture_init(void);
 
+/* Read the dimensions selected by the driver after a successful init. */
+#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
+void cam_capture_dimensions(uint32_t *width, uint32_t *height);
+#else
+static inline void cam_capture_dimensions(uint32_t *width, uint32_t *height)
+{
+    *width = CAM_FRAME_WIDTH;
+    *height = CAM_FRAME_HEIGHT;
+}
+#endif
+
 /* Releases the driver after startup fails. Only call before streaming. */
 void cam_capture_deinit(void);
 

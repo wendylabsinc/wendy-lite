@@ -8,7 +8,7 @@
 
 static const char *TAG = "cam_capture";
 
-// OV2640 on the XIAO ESP32S3 Sense expansion board (DVP interface).
+// Camera on the XIAO ESP32S3 Sense expansion board (DVP interface).
 #define CAM_PIN_PWDN  -1
 #define CAM_PIN_RESET -1
 #define CAM_PIN_XCLK  10
@@ -55,7 +55,8 @@ static const camera_config_t s_config = {
     .ledc_channel = LEDC_CHANNEL_0,
 
     .pixel_format = PIXFORMAT_JPEG,
-    .frame_size = FRAMESIZE_VGA,
+    // esp_camera_init clamps this to the detected sensor's supported maximum.
+    .frame_size = FRAMESIZE_5MP,
     .jpeg_quality = 24,
     .fb_count = CAM_CAPTURE_MAX_INFLIGHT,
     .fb_location = CAMERA_FB_IN_PSRAM,
@@ -69,6 +70,8 @@ static camera_fb_t *s_inflight[CAM_CAPTURE_MAX_INFLIGHT];
 
 static SemaphoreHandle_t s_mutex;
 static bool s_initialized;
+static uint32_t s_width;
+static uint32_t s_height;
 
 esp_err_t cam_capture_init(void)
 {
@@ -94,13 +97,28 @@ esp_err_t cam_capture_init(void)
     // The OV2640 on this board delivers a horizontally mirrored image, which
     // QR decoding cannot tolerate (and face coordinates would be flipped).
     sensor_t *sensor = esp_camera_sensor_get();
-    if (sensor && sensor->set_hmirror) {
+    if (!sensor || sensor->status.framesize >= FRAMESIZE_INVALID) {
+        esp_camera_deinit();
+        vSemaphoreDelete(s_mutex);
+        s_mutex = NULL;
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (sensor->set_hmirror) {
         sensor->set_hmirror(sensor, 1);
     }
 
+    const resolution_info_t selected = resolution[sensor->status.framesize];
+    s_width = selected.width;
+    s_height = selected.height;
     s_initialized = true;
-    ESP_LOGI(TAG, "camera ready");
+    ESP_LOGI(TAG, "camera ready: sensor=0x%04x %ux%u", sensor->id.PID, (unsigned)s_width, (unsigned)s_height);
     return ESP_OK;
+}
+
+void cam_capture_dimensions(uint32_t *width, uint32_t *height)
+{
+    *width = s_width;
+    *height = s_height;
 }
 
 void cam_capture_deinit(void)

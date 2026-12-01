@@ -20,6 +20,9 @@ static enum wcom_sensor_link_result sensor_link_get_manifest(
 {
     *sensor_count = 0;
     if (s_camera_ready && *sensor_count < max_sensors) {
+        uint32_t width;
+        uint32_t height;
+        cam_capture_dimensions(&width, &height);
         sensors[(*sensor_count)++] = (struct wcom_sensor_descriptor){
             .channel_id = 0,
             .input_id = 0,
@@ -27,8 +30,8 @@ static enum wcom_sensor_link_result sensor_link_get_manifest(
             .format_kind = WCOM_SENSOR_FORMAT_VIDEO,
             .format.video = {
                 .codec = wendy_lite_sensorlink_VideoFormat_Codec_MJPEG,
-                .width = CAM_FRAME_WIDTH,
-                .height = CAM_FRAME_HEIGHT,
+                .width = width,
+                .height = height,
                 .fps = 0,
             },
         };
