@@ -138,7 +138,17 @@ jobs:
         run: |
           . "$IDF_PATH/export.sh"
           cd "$RUNNER_TEMP/$APP"
+          # SECURITY: a pull request can change COMBINATION (variants.yaml).
+          # Each token must be NAME=VALUE, so no token can be an option of
+          # configure.py; "--" also stops option parsing there.
           read -ra args <<< "$COMBINATION"
+          token_re='^[a-z_][a-z0-9_]*=[A-Za-z0-9_.]*$'
+          for arg in "${args[@]}"; do
+            if [[ ! "$arg" =~ $token_re ]]; then
+              echo "::error::combination token is not NAME=VALUE: $arg"
+              exit 1
+            fi
+          done
           python "$GITHUB_WORKSPACE/tools/configure.py" --app -- "${args[@]}"
           idf_args=()
           if [ "$PREVIEW" = true ]; then
