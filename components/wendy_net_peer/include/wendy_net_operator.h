@@ -7,6 +7,7 @@
 #define WNO_ARTIFACT_MAX (WENDY_PKI_OPERATOR_ENVELOPE_MAX + 1024)
 #define WNO_DIRECTORY_MAX 64
 #define WNO_UNSUPPORTED 5
+#define WNO_CONFLICT 6
 /* Immutable borrowed wire views. Keep the input alive throughout the worker
  * loan. The v4 router manifest owns all services; this typed operator projection
  * creates no additional gossip type or signed artifact. No borrowed data is copied. */
@@ -75,7 +76,8 @@ void wno_deinit(struct wno_directory *);
  * The signed duration starts once in monotonic time, with a separate dynamic
  * 10x compact receipt. Equal/lower revisions never restart either deadline.
  * No flash: all foreign proofs/receipts are bounded RAM, released mesh OFF.
- * Returns0 accepted/idempotent,1 stale/expired,3 capacity,-1 invalid. */
+ * Returns0 accepted/idempotent,1 stale/expired,3 capacity,-1 invalid,
+ * WNO_CONFLICT for a verified different body at a remembered revision. */
 int wno_accept_manifest_verified(struct wno_directory *, const struct wno_manifest *,
                                  const struct wendy_pki_operator_peer *, int64_t unix_ms,
                                  int64_t monotonic_us);

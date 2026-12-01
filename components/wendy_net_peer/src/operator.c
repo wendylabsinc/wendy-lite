@@ -315,9 +315,9 @@ int wno_accept_manifest_verified(struct wno_directory *d, const struct wno_manif
                   !memcmp(e->principal, p->principal, p->principal_size) &&
                   !memcmp(e->instance, p->instance, 16)))
         e = e->next;
-    bool duplicate = seen && p->revision == seen->revision;
-    if (duplicate && memcmp(seen->digest, digest, 32))
-        return -1;
+    bool same_revision = seen && p->revision == seen->revision;
+    bool conflict = same_revision && memcmp(seen->digest, digest, 32);
+    bool duplicate = same_revision && !conflict;
     if (duplicate && (!e || e->lease_deadline_us <= monotonic))
         return 1;
 #if !WN_ROUTE_HANDOFF_ENABLED
@@ -328,6 +328,8 @@ int wno_accept_manifest_verified(struct wno_directory *d, const struct wno_manif
         p->expires > (int64_t)identity->expires * 1000 ||
         (identity->signing_not_before > 0 && p->issued < (int64_t)identity->signing_not_before * 1000))
         return -1;
+    if (conflict)
+        return WNO_CONFLICT;
     if (!duplicate && !e && d->count >= d->limit)
         return 3;
 #if WN_ROUTE_HANDOFF_ENABLED

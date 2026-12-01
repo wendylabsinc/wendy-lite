@@ -70,6 +70,11 @@ struct certificate_upload {
     size_t total;
     uint8_t hash[32];
 };
+#define CONFLICT_RECEIPTS 8
+struct conflict_receipt {
+    uint8_t hash[32];
+    int64_t deadline_us;
+};
 struct wnrs_node {
     struct wnr_core core;
     struct wg_pool pool;
@@ -89,6 +94,8 @@ struct wnrs_node {
     size_t pending_bytes;
     unsigned pending_count;
     int64_t verification_retry;
+    struct conflict_receipt conflicts[CONFLICT_RECEIPTS];
+    unsigned next_conflict;
 
     int64_t endpoint_request_retry;
     uint64_t endpoint_request_supplier;
@@ -507,21 +514,34 @@ static bool known_artifact(void *context, const struct wg_id *id)
     struct wnrs_node *node = context;
     if (id->type != 1)
         return false;
-    if (id->type == 1 && node->core.config.endpoint_gateway)
+    int64_t now = esp_timer_get_time();
+    for (unsigned i = 0; i < CONFLICT_RECEIPTS; i++)
+        if (node->conflicts[i].deadline_us > now &&
+            !memcmp(node->conflicts[i].hash, id->hash, sizeof id->hash))
+            return true;
+    if (node->core.config.endpoint_gateway)
         for (const struct wne_entry *e = node->core.endpoints.entries; e; e = e->next)
-            if (e->deadline_us > esp_timer_get_time() && !memcmp(e->artifact_hash, id->hash, 32))
+            if (e->deadline_us > now && !memcmp(e->artifact_hash, id->hash, 32))
                 return true;
     for (const struct wnd_entry *e = node->core.directory.entries; e; e = e->next)
         if (e->gossip_retired && !memcmp(e->gossip_hash, id->hash, 32) &&
-            wnd_receipt_find(&node->core.directory, e->device, esp_timer_get_time()))
+            wnd_receipt_find(&node->core.directory, e->device, now))
             return true;
     if (node->core.operators)
         for (const struct wno_entry *e = node->core.operators->entries; e; e = e->next)
             if (e->gossip_retired && !memcmp(e->gossip_hash, id->hash, 32) &&
                 wno_receipt_find(node->core.operators, e->principal, e->principal_size,
-                                 e->instance, esp_timer_get_time()))
+                                 e->instance, now))
                 return true;
     return false;
+}
+static void remember_conflict(struct wnrs_node *node, const struct wg_id *id, int64_t now)
+{
+    /* Share short digest receipts across carriers without using payload slots. */
+    struct conflict_receipt *receipt = &node->conflicts[node->next_conflict];
+    memcpy(receipt->hash, id->hash, sizeof receipt->hash);
+    receipt->deadline_us = now + (int64_t)WG_IDLE_MS * 1000;
+    node->next_conflict = (node->next_conflict + 1) % CONFLICT_RECEIPTS;
 }
 static void evicted_artifact(void *context, const struct wg_id *id, const void *bytes, size_t size)
 {
@@ -993,8 +1013,9 @@ static int seen_manifest(struct wnrs_node *node, const struct wn_doc *doc,
     if (!span || wendy_pki_sha256((const uint8_t *)doc->text + span->start,
                                   span->end - span->start, hash))
         return 2;
+    /* Authenticate differing bytes before classifying them as a conflict. */
     if (memcmp(hash, seen->body_hash, sizeof hash))
-        return -1;
+        return 0;
     for (const struct wnd_entry *e = node->core.directory.entries; e; e = e->next)
         if (!memcmp(e->device, device, 16) && e->manifest.revision && e->lease_deadline_us > now) {
 #if WN_ROUTE_HANDOFF_ENABLED
@@ -1030,7 +1051,7 @@ static int admit_record(void *ctx, const struct wg_id *id, const void *bytes, si
         return -1;
     int seen = seen_manifest(s->node, &d, uuid, now);
     if (seen)
-        return seen == 2 ? WG_DEFER : seen < 0 ? -1 : 0;
+        return seen == 2 ? WG_DEFER : 0;
     bool needs_identity = false;
     for (const struct wnd_entry *e = s->node->core.directory.entries; e; e = e->next)
         if (!memcmp(e->device, uuid, sizeof uuid) && e->peer.spki_size &&
@@ -1043,6 +1064,10 @@ static int admit_record(void *ctx, const struct wg_id *id, const void *bytes, si
 #else
         wnr_manifest(&s->node->core, bytes, size, unix_now(s), now);
 #endif
+    if (r == WND_CONFLICT) {
+        remember_conflict(s->node, id, now);
+        return 0;
+    }
     if (r == 4)
         return WG_DEFER;
     if (r == 2)
@@ -1196,6 +1221,10 @@ static int complete_operator_record(struct wnrs *s, const struct wg_id *id, cons
         if (!current || verified > 0) {
             s->signature_retry = esp_timer_get_time() + INT64_C(250000);
             return WG_DEFER;
+        }
+        if (result == WNO_CONFLICT) {
+            remember_conflict(node, id, esp_timer_get_time());
+            return 0;
         }
         /* Stale/expired records and a full bounded directory are ordinary
          * terminal outcomes, as for device origins. Do not verify them in a
@@ -1357,7 +1386,7 @@ static int complete(void *ctx, const struct wg_id *id, const void *bytes, size_t
     }
     int seen = seen_manifest(node, &w->doc, w->uuid, esp_timer_get_time());
     if (seen) {
-        result = seen == 2 ? WG_DEFER : seen < 0 ? -1 : 0;
+        result = seen == 2 ? WG_DEFER : 0;
         goto done;
     }
     for (struct wnd_entry *e = node->core.directory.entries; e; e = e->next)

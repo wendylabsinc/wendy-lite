@@ -303,6 +303,55 @@ static void ttl_empty_payloads(struct wnrs_node *node)
     assert(!node->catalog->records.count && !node->catalog->records.bytes);
     assert(!node->core.endpoints.count);
 }
+static void ttl_conflicting_revision(void)
+{
+    wendy_pki_work_enable();
+    struct wnrs_node *owner = NULL, *node = ttl_node(&owner);
+    struct wnrs *first_relay = ttl_attach(node, 1), *second_relay = ttl_attach(node, 2);
+    ttl_identity(node, ids[1]);
+    struct ttl_artifact first, conflict;
+    const int64_t start = clock_us, lifetime = 100000;
+    ttl_proof(&first, ids[1], 1, lifetime / 1000, false);
+    ttl_admit(first_relay, &first);
+    uint8_t admitted_hash[32];
+    memcpy(admitted_hash, ttl_receipt(node, &first)->body_hash, sizeof admitted_hash);
+    const size_t admitted_bytes = node->pool.payload_bytes;
+
+    for (int expired = 0; expired < 2; expired++) {
+        if (expired) {
+            clock_us = start + lifetime;
+            ttl_idle(node);
+            ttl_empty_payloads(node);
+            ttl_identity(node, ids[1]);
+        }
+        ttl_proof(&conflict, ids[1], 1, lifetime / 1000 + 1 + expired, false);
+        assert(wnd_accept(&node->core.directory, conflict.wire, conflict.size,
+                          node_unix(node), clock_us) == WND_CONFLICT);
+        assert(!ttl_download(first_relay, &conflict, complete, false));
+        assert(first_relay->record_verification && !known_artifact(node, &conflict.id));
+        assert(wendy_pki_work_poll());
+        assert(wg_resume_id(&first_relay->gossip, &conflict.id, complete, first_relay) == 1);
+        assert(!node->pool.pending_count);
+        assert(node->pool.payload_bytes == (expired ? 0 : admitted_bytes));
+        const struct wnd_receipt *receipt = ttl_receipt(node, &first);
+        assert(receipt && receipt->receipt_deadline_us == start + 10 * lifetime);
+        assert(!memcmp(receipt->body_hash, admitted_hash, sizeof admitted_hash));
+        assert(node->catalog->records.count == (expired ? 0u : 1u));
+
+        struct wg_message have = {.id = conflict.id, .op = WG_HAVE};
+        ttl_want_request = 0;
+        assert(!wg_receive(&second_relay->gossip, &have, (uint64_t)clock_us / 1000,
+                           ttl_download_emit, complete, second_relay));
+        assert(!ttl_want_request && !node->pool.pending_count);
+    }
+    assert(known_artifact(node, &conflict.id));
+    clock_us += (int64_t)WG_IDLE_MS * 1000;
+    assert(!known_artifact(node, &conflict.id));
+    wnrs_close(second_relay);
+    wnrs_close(first_relay);
+    wnrs_node_reset(&owner);
+    assert(!owner);
+}
 static void ttl_lifecycle(void)
 {
     struct wnrs_node *owner = NULL, *node = ttl_node(&owner);
@@ -753,7 +802,8 @@ int main(int argc, char **argv)
     assert((argc == 2 || argc == 3) && !wendy_pki_crypto_init());
     assert(argc == 2 || !strcmp(argv[2], "lifecycle") || !strcmp(argv[2], "cycles") ||
            !strcmp(argv[2], "dynamic") || !strcmp(argv[2], "operator") ||
-           !strcmp(argv[2], "publication") || !strcmp(argv[2], "certificate"));
+           !strcmp(argv[2], "publication") || !strcmp(argv[2], "certificate") ||
+           !strcmp(argv[2], "conflict"));
 #if defined(WENDY_NET_MEMORY_HOST_BUDGET_TEST)
     assert(wendy_net_memory_open(wendy_net_runtime_memory_ledger(), 160 * 1024, false));
 #endif
@@ -776,6 +826,8 @@ int main(int argc, char **argv)
         ttl_publication_reserve();
     if (argc == 2 || !strcmp(argv[2], "certificate"))
         ttl_certificate_revocation();
+    if (argc == 2 || !strcmp(argv[2], "conflict"))
+        ttl_conflicting_revision();
     mbedtls_pk_free(&key);
 #if defined(WENDY_NET_MEMORY_HOST_BUDGET_TEST)
     wendy_net_memory_snapshot_t memory;
