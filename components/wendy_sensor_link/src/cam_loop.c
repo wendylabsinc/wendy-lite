@@ -13,8 +13,7 @@
 
 #include "cam_capture.h"
 #include "mic.h"
-#include "wendy_core.h"
-#include "wendy_core_sensor.h"
+#include "wendy_sensor.h"
 #include "wendy_sensor_link.h"
 
 static const char *TAG = "cam_loop";
@@ -91,7 +90,7 @@ static struct sender *sender_for_channel(uint32_t channel_id)
     return &s_senders[channel_id];
 }
 
-static void stream_end_cb(int client_id, uint32_t channel_id, enum wendy_core_sensor_result result)
+static void stream_end_cb(int client_id, uint32_t channel_id, enum wendy_sensor_result result)
 {
     if (channel_id < SENDER_COUNT) {
         xEventGroupSetBits(sender_for_channel(channel_id)->events, CONTROL_DONE_BIT);
@@ -103,16 +102,16 @@ static void stream_end_cb(int client_id, uint32_t channel_id, enum wendy_core_se
 static void stream_end(struct sender *sender, int client_id, uint32_t channel_id)
 {
     xEventGroupClearBits(sender->events, CONTROL_DONE_BIT);
-    wendy_core_sensor_stream_end(client_id, channel_id, stream_end_cb);
+    wendy_sensor_stream_end(client_id, channel_id, stream_end_cb);
     xEventGroupWaitBits(sender->events, CONTROL_DONE_BIT, pdTRUE, pdFALSE, portMAX_DELAY);
 }
 
-static void frame_done_cb(int client_id, uint32_t channel_id, enum wendy_core_sensor_result result)
+static void frame_done_cb(int client_id, uint32_t channel_id, enum wendy_sensor_result result)
 {
     if (channel_id < 2) {
         uint64_t now = esp_timer_get_time();
         taskENTER_CRITICAL(&s_lock);
-        if (result == WENDY_CORE_SENSOR_OK) {
+        if (result == WENDY_SENSOR_OK) {
             ++s_stats[channel_id].frames_submitted;
             s_stats[channel_id].bytes_submitted += s_inflight[channel_id].size;
             record_completion(channel_id, now - s_inflight[channel_id].started_us);
@@ -133,7 +132,7 @@ static void submit_frame(int client_id, uint32_t channel_id, const void *data,
     s_inflight[channel_id].size = size;
     taskEXIT_CRITICAL(&s_lock);
     // done runs exactly once, on refusal too, and hands the buffer back.
-    wendy_core_sensor_stream_push(client_id, channel_id, data, size, timestamp, frame_done_cb);
+    wendy_sensor_stream_push(client_id, channel_id, data, size, timestamp, frame_done_cb);
 }
 
 static void cam_loop_task(void *arg)
@@ -177,8 +176,8 @@ static void cam_loop_task(void *arg)
             continue;
         }
 #endif
-        enum wendy_core_sensor_result begun = wendy_core_sensor_stream_begin(client_id, channel_id);
-        if (begun != WENDY_CORE_SENSOR_OK) {
+        enum wendy_sensor_result begun = wendy_sensor_stream_begin(client_id, channel_id);
+        if (begun != WENDY_SENSOR_OK) {
             ESP_LOGW(TAG, "stream begin refused for client %d channel %" PRIu32 ": %d",
                      client_id, channel_id, begun);
             if (channel_id == 1) {

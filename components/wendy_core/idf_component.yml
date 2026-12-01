@@ -7,6 +7,8 @@ dependencies:
     override_path: "../wendy_stdio"
   wendy_com:
     override_path: "../wendy_com"
+  wendy_native_api:
+    override_path: "../wendy_native_api"
   wendy_pki:
     override_path: "../wendy_pki"
   wendy_server:

@@ -42,7 +42,7 @@ typedef void (*wcom_sensor_frame_done_t)(uint32_t channel_id, void *ctx);
 /// between two chunks. Either way the buffer is free again. It must not call
 /// back into wcom_sensor_*: the tx queue may be tearing down around it, and a
 /// frame queued from there would be orphaned. Go through
-/// wendy_core_sensor_stream_push() instead, which defers to the com task.
+/// wendy_sensor_stream_push() instead, which defers to the com task.
 WendyComResult wcom_sensor_stream_push(int client_id, uint32_t channel_id,
                                        const void *data, size_t size,
                                        uint64_t ts_us,

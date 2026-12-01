@@ -2,7 +2,8 @@
 
 #include "esp_err.h"
 #include "wendy_com.h"
-#include "wendy_core_sensor.h"
+#include "wendy_sensor.h"
+#include "wendy_sensor_compat.h"  // deprecated names, for older native apps
 
 #ifdef __cplusplus
 extern "C" {
@@ -16,7 +17,7 @@ extern "C" {
 /// saved Wendy Net settings select), the services and, when
 /// CONFIG_WENDY_NET_PEER is on, Wendy Net. The firmware and the native apps
 /// start the same way through this function. Register a sensor-link delegate
-/// via wendy_core_register_sensor_link_source() first if the board has sensor
+/// via wendy_sensor_register_source() first if the board has sensor
 /// sources to expose. Called once from app_main(). */
 esp_err_t wendy_core_init(void);
 

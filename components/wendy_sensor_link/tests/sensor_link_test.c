@@ -11,7 +11,7 @@
 #include "cam_loop.h"
 #include "mic.h"
 #include "wendy_com_sensor.h"
-#include "wendy_core_sensor.h"
+#include "wendy_sensor.h"
 #include "wendy_sensor_link.h"
 
 static const struct wcom_sensor_link_delegate *delegate;
@@ -32,8 +32,8 @@ static bool camera_buffer_held, stream_open;
 static int stream_client;
 static uint32_t stream_channel;
 static unsigned stream_begins, stream_ends, frame_pushes;
-static enum wendy_core_sensor_result begin_result = WENDY_CORE_SENSOR_OK;
-static wendy_core_sensor_done_t frame_done;
+static enum wendy_sensor_result begin_result = WENDY_SENSOR_OK;
+static wendy_sensor_done_t frame_done;
 static void (*while_frame_pending)(void);
 static unsigned stop_phase;
 static bool stop_by_disconnect;
@@ -123,7 +123,7 @@ void mic_stop(void)
     mic_stops++;
 }
 
-void wendy_core_register_sensor_link_source(const struct wcom_sensor_link_delegate *source)
+void wendy_sensor_register_source(const struct wcom_sensor_link_delegate *source)
 {
     assert(sender_tasks[0] && sender_tasks[1] && !delegate);
     delegate = source;
@@ -221,35 +221,35 @@ void vTaskDelay(TickType_t ticks)
 
 void wcom_exec(struct wcom_operation *operation) { operation->func(operation); }
 
-enum wendy_core_sensor_result wendy_core_sensor_stream_begin(int client, uint32_t channel)
+enum wendy_sensor_result wendy_sensor_stream_begin(int client, uint32_t channel)
 {
     assert(!stream_open && !frame_done);
     stream_begins++;
-    if (begin_result != WENDY_CORE_SENSOR_OK) return begin_result;
+    if (begin_result != WENDY_SENSOR_OK) return begin_result;
     stream_open = true;
     stream_client = client;
     stream_channel = channel;
-    return WENDY_CORE_SENSOR_OK;
+    return WENDY_SENSOR_OK;
 }
 
-void wendy_core_sensor_stream_end(int client, uint32_t channel, wendy_core_sensor_done_t done)
+void wendy_sensor_stream_end(int client, uint32_t channel, wendy_sensor_done_t done)
 {
     assert(stream_open && done);
     assert(client == stream_client && channel == stream_channel);
     stream_open = false;
     stream_ends++;
-    done(client, channel, WENDY_CORE_SENSOR_OK);
+    done(client, channel, WENDY_SENSOR_OK);
 }
 
-void wendy_core_sensor_stream_push(int client, uint32_t channel, const void *data,
-                                   size_t size, uint64_t timestamp, wendy_core_sensor_done_t done)
+void wendy_sensor_stream_push(int client, uint32_t channel, const void *data,
+                              size_t size, uint64_t timestamp, wendy_sensor_done_t done)
 {
     assert(stream_open && !frame_done && done);
     assert(client == stream_client && channel == stream_channel);
     if (reject_push) {
         // A refusal hands the buffer back through done, before push returns.
         assert(unsubscribe(client, channel) == WCOM_SENSOR_LINK_OK);
-        done(client, channel, WENDY_CORE_SENSOR_BUSY);
+        done(client, channel, WENDY_SENSOR_BUSY);
         return;
     }
     if (channel == 0) {
@@ -268,7 +268,7 @@ void wendy_core_sensor_stream_push(int client, uint32_t channel, const void *dat
         assert(unsubscribe(client, channel) == WCOM_SENSOR_LINK_OK);
         frame_done = NULL;
         mock_now += completion_latency_us;
-        done(client, channel, WENDY_CORE_SENSOR_OK);
+        done(client, channel, WENDY_SENSOR_OK);
         // Counted as soon as done reports the frame, even before push returns.
         struct wendy_sensor_link_stats stats;
         assert(wendy_sensor_link_get_stats(channel, &stats) == ESP_OK);
@@ -440,10 +440,10 @@ static void stop_with_frame_in_flight(void)
     }
     assert(stop_phase == 2);
     assert(stream_ends == 1 && !stream_open);
-    wendy_core_sensor_done_t done = frame_done;
+    wendy_sensor_done_t done = frame_done;
     frame_done = NULL;
     mock_now += completion_latency_us;
-    done(stream_client, stream_channel, WENDY_CORE_SENSOR_OK);
+    done(stream_client, stream_channel, WENDY_SENSOR_OK);
 }
 
 static void test_stats(bool rejected, bool inline_done, bool capture_failed)
@@ -511,7 +511,7 @@ static void test_microphone_catch_up(size_t queued)
 static void test_stream_begin_failure(void)
 {
     initialize();
-    begin_result = WENDY_CORE_SENSOR_BUSY;
+    begin_result = WENDY_SENSOR_BUSY;
     assert(subscribe(7, 1) == WCOM_SENSOR_LINK_OK);
     run_sender_until_idle(1);
     assert(stream_begins == 1 && !stream_ends && !frame_pushes);

@@ -4,7 +4,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "wendy_core_sensor.h"
+#include "wendy_sensor.h"
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,7 +21,7 @@ struct probe_stream {
  * there too, or on the producer when the push is refused. The producer owns
  * its context until it queues finish, then never touches it. */
 static struct probe_stream *active;
-static void frame_done(int client, uint32_t channel, enum wendy_core_sensor_result result)
+static void frame_done(int client, uint32_t channel, enum wendy_sensor_result result)
 {
     if (active && channel == TEMPERATURE_CHANNEL)
         atomic_store(&active->pending, false);
@@ -37,11 +37,11 @@ static void finish(struct wcom_operation *operation)
 static void produce(void *argument)
 {
     struct probe_stream *stream = argument;
-    enum wendy_core_sensor_result begun =
-        wendy_core_sensor_stream_begin(stream->client, TEMPERATURE_CHANNEL);
-    if (begun != WENDY_CORE_SENSOR_OK)
+    enum wendy_sensor_result begun =
+        wendy_sensor_stream_begin(stream->client, TEMPERATURE_CHANNEL);
+    if (begun != WENDY_SENSOR_OK)
         ESP_LOGW("net_sensor_probe", "stream begin refused: %d", begun);
-    while (begun == WENDY_CORE_SENSOR_OK && !atomic_load(&stream->stop)) {
+    while (begun == WENDY_SENSOR_OK && !atomic_load(&stream->stop)) {
         float celsius;
         if (temperature_sensor_get_celsius(sensor, &celsius) == ESP_OK) {
             uint32_t bits;
@@ -49,16 +49,16 @@ static void produce(void *argument)
             for (unsigned i = 0; i < 4; i++)
                 stream->sample[i] = (uint8_t)(bits >> (8 * i));
             atomic_store(&stream->pending, true);
-            wendy_core_sensor_stream_push(stream->client, TEMPERATURE_CHANNEL, stream->sample,
-                                          sizeof stream->sample, esp_timer_get_time(), frame_done);
+            wendy_sensor_stream_push(stream->client, TEMPERATURE_CHANNEL, stream->sample,
+                                     sizeof stream->sample, esp_timer_get_time(), frame_done);
             while (atomic_load(&stream->pending))
                 vTaskDelay(pdMS_TO_TICKS(10));
         }
         for (unsigned i = 0; i < 10 && !atomic_load(&stream->stop); i++)
             vTaskDelay(pdMS_TO_TICKS(100));
     }
-    if (begun == WENDY_CORE_SENSOR_OK)
-        wendy_core_sensor_stream_end(stream->client, TEMPERATURE_CHANNEL, NULL);
+    if (begun == WENDY_SENSOR_OK)
+        wendy_sensor_stream_end(stream->client, TEMPERATURE_CHANNEL, NULL);
     stream->finish.func = finish;
     wcom_exec(&stream->finish);
     vTaskDelete(NULL);
@@ -137,5 +137,5 @@ void wendy_net_sensor_probe_init(void)
         .on_sensor_link_subscribe = subscribe,
         .on_sensor_link_unsubscribe = unsubscribe,
         .on_sensor_link_disconnected = disconnected};
-    wendy_core_register_sensor_link_source(&delegate);
+    wendy_sensor_register_source(&delegate);
 }
