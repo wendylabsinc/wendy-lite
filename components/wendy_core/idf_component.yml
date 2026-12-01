@@ -43,3 +43,10 @@ dependencies:
     override_path: "../wendy_ble"
   wendy_net_peer:
     override_path: "../wendy_net_peer"
+  # Board peripherals that wendy_core_init() starts when their Kconfig option
+  # is on. Listed here, not only in CMakeLists.txt, so that native apps, which
+  # get wendy_core from git, also get them. Both are empty when the option is off.
+  wendy_sensor_link:
+    override_path: "../wendy_sensor_link"
+  wendy_display:
+    override_path: "../wendy_display"
