@@ -2,6 +2,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <inttypes.h>
+#include <pthread.h>
 
 #include "esp_log.h"
 
@@ -32,9 +33,12 @@ void wendy_sensor_register_source(const struct wcom_sensor_link_delegate *delega
  *
  * state is the only field shared between tasks. A producer claims a FREE slot
  * with a compare-and-swap and publishes the ids with OPEN; push and end only
- * match OPEN slots. The com task runs operations in submission order, so the
- * begin and every push queued before end have run when end runs, and the
- * slot returns to FREE once the transport has released the last frame too. */
+ * match OPEN slots. begin() calls run one at a time under s_begin_lock, so
+ * two calls for the same stream cannot both pass the duplicate check. Only
+ * begin() takes a slot out of FREE; nothing else needs the lock. The com
+ * task runs operations in submission order, so the begin and every push
+ * queued before end have run when end runs, and the slot returns to FREE
+ * once the transport has released the last frame too. */
 enum {
     SLOT_FREE = 0,  // no stream
     SLOT_CLAIMED,   // begin() is writing the ids
@@ -71,6 +75,7 @@ struct sensor_slot {
     ((struct sensor_slot *)((char *)(op) - offsetof(struct sensor_slot, member)))
 
 static struct sensor_slot s_slots[WCOM_SENSOR_MAX_STREAMS];
+static pthread_mutex_t s_begin_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static bool take_op(atomic_bool *pending)
 {
@@ -188,22 +193,29 @@ enum wendy_sensor_result wendy_sensor_stream_begin(int client_id, uint32_t chann
 {
     if (client_id < 0)
         return WENDY_SENSOR_BAD_ARG;
-    if (find_slot(client_id, channel_id, false))
-        return WENDY_SENSOR_BUSY;
-    for (size_t i = 0; i < WCOM_SENSOR_MAX_STREAMS; i++) {
-        struct sensor_slot *slot = &s_slots[i];
-        int expected = SLOT_FREE;
-        if (!atomic_compare_exchange_strong(&slot->state, &expected, SLOT_CLAIMED))
-            continue;
-        slot->client_id = client_id;
-        slot->channel_id = channel_id;
-        atomic_store(&slot->push.pending, false);
-        slot->begin_op.func = stream_begin_exec;
-        atomic_store_explicit(&slot->state, SLOT_OPEN, memory_order_release);
-        wcom_exec(&slot->begin_op);
-        return WENDY_SENSOR_OK;
+    struct sensor_slot *claimed = NULL;
+    pthread_mutex_lock(&s_begin_lock);
+    if (!find_slot(client_id, channel_id, false)) {
+        for (size_t i = 0; i < WCOM_SENSOR_MAX_STREAMS; i++) {
+            struct sensor_slot *slot = &s_slots[i];
+            // The com task frees slots without the lock.
+            int expected = SLOT_FREE;
+            if (!atomic_compare_exchange_strong(&slot->state, &expected, SLOT_CLAIMED))
+                continue;
+            slot->client_id = client_id;
+            slot->channel_id = channel_id;
+            atomic_store(&slot->push.pending, false);
+            slot->begin_op.func = stream_begin_exec;
+            atomic_store_explicit(&slot->state, SLOT_OPEN, memory_order_release);
+            claimed = slot;
+            break;
+        }
     }
-    return WENDY_SENSOR_BUSY;
+    pthread_mutex_unlock(&s_begin_lock);
+    if (!claimed)
+        return WENDY_SENSOR_BUSY;
+    wcom_exec(&claimed->begin_op);
+    return WENDY_SENSOR_OK;
 }
 
 static enum wendy_sensor_result queue_push(int client_id, uint32_t channel_id,

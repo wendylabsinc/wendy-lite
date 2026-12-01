@@ -6,5 +6,6 @@ idf_component_register(
     # wendy_sensor.h includes wendy_com.h and wendy_com_sensor.h.
     REQUIRES wendy_com
     # wendy_server_set_caps() when CONFIG_WENDY_WIFI_ENABLED is set.
-    PRIV_REQUIRES wendy_server log
+    # pthread: the lock in wendy_sensor_stream_begin().
+    PRIV_REQUIRES wendy_server log pthread
 )

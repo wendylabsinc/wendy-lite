@@ -4,6 +4,7 @@
 #include <arpa/inet.h>
 #include <assert.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -470,6 +471,41 @@ static void test_core_parallel(void)
     }
 }
 
+static atomic_bool race_start;
+
+static void *racing_begin(void *arg)
+{
+    enum wendy_sensor_result *result = arg;
+    while (!atomic_load(&race_start)) {}
+    *result = wendy_sensor_stream_begin(1, channels[0]);
+    return NULL;
+}
+
+static void test_core_begin_race(void)
+{
+    // Producers begin the same stream at the same time; only one gets a slot.
+    for (unsigned round = 0; round < 200; round++) {
+        pthread_t threads[4];
+        enum wendy_sensor_result results[4];
+        atomic_store(&race_start, false);
+        for (size_t i = 0; i < 4; i++)
+            assert(pthread_create(&threads[i], NULL, racing_begin, &results[i]) == 0);
+        atomic_store(&race_start, true);
+        for (size_t i = 0; i < 4; i++) assert(pthread_join(threads[i], NULL) == 0);
+        unsigned ok = 0;
+        for (size_t i = 0; i < 4; i++) {
+            assert(results[i] == CORE_OK || results[i] == CORE_BUSY);
+            ok += results[i] == CORE_OK;
+        }
+        assert(ok == 1);
+        // A second slot for the stream would stay OPEN here and fail the next round.
+        run_ops();
+        wendy_sensor_stream_end(1, channels[0], end_done);
+        run_ops();
+        assert(end_completions[0] == round + 1 && last_end_result[0] == CORE_OK);
+    }
+}
+
 int main(int argc, char **argv)
 {
     assert((argc == 2 || argc == 3) && WCOM_SENSOR_MAX_STREAMS == 4);
@@ -486,6 +522,7 @@ int main(int argc, char **argv)
     else if (!strcmp(argv[1], "link_failure")) test_link_failure();
     else if (!strcmp(argv[1], "core_queue")) test_core_queue();
     else if (!strcmp(argv[1], "core_parallel")) test_core_parallel();
+    else if (!strcmp(argv[1], "core_begin_race")) test_core_begin_race();
     else assert(!"unknown scenario");
     return 0;
 }
