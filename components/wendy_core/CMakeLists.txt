@@ -16,13 +16,6 @@ if(CONFIG_IDF_TARGET_ESP32P4 AND CONFIG_ESP_HOSTED_CP_TARGET_ESP32C6 AND
     target_sources(${COMPONENT_LIB} PRIVATE "src/hosted_companion.c")
 endif()
 
-# COMPONENT_VERSION is set by the IDF Component Manager from the top-level
-# `version:` field of idf_component.yml. It is the empty string when the
-# manifest declares no version.
-idf_component_get_property(wendy_core_version wendy_core COMPONENT_VERSION)
-target_compile_definitions(${COMPONENT_LIB} PRIVATE
-    WENDY_CORE_COMPONENT_VERSION="${wendy_core_version}")
-
 # Fail the configure step if the PSRAM throughput profile is enabled with
 # unsupported or stale settings. It is here, not in the top-level
 # CMakeLists.txt, so that native apps (which use wendy_core) also run it.
