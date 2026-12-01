@@ -2,8 +2,13 @@ idf_component_register(
     SRCS "src/wendy_core.c" "src/wendy_core_sensor.c" "src/wendy_core_wdt.c"
     INCLUDE_DIRS "include"
     REQUIRES wendy_conf wendy_stdio wendy_usj wendy_wifi wendy_ble nvs_flash esp_partition app_update
-    PRIV_REQUIRES esp_hal_wdt wendy_pki wendy_net_peer
+    PRIV_REQUIRES esp_hal_wdt wendy_pki wendy_net_peer wendy_sensor_link wendy_display esp_driver_tsens
 )
+
+# Integration test fixture: SoC temperature as a SensorLink channel.
+if(CONFIG_WENDY_NET_TEST_SENSOR_SERVICE)
+    target_sources(${COMPONENT_LIB} PRIVATE "src/wendy_core_sensor_probe.c")
+endif()
 
 if(CONFIG_IDF_TARGET_ESP32P4 AND CONFIG_ESP_HOSTED_CP_TARGET_ESP32C6 AND
    CONFIG_WENDY_WIFI_ENABLED AND NOT CMAKE_BUILD_EARLY_EXPANSION)

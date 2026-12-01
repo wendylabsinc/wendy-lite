@@ -89,4 +89,17 @@ menu "Wendy Core"
             sdkconfig.defaults.wendy. The WendyCom commands get_device_info
             and get_build_info report it. Empty when the build was not
             configured with configure.py.
+
+    menu "Wendy integration fixtures"
+        config WENDY_NET_TEST_SENSOR_SERVICE
+            bool "Expose real SoC temperature through SensorLink for integration tests"
+            default n
+            depends on SOC_TEMP_SENSOR_SUPPORTED
+            help
+                Registers a 1 Hz float32 Celsius channel 42 with an on-demand
+                producer. No producer task is created without a subscription.
+                This optional fixture does not simulate camera or microphone hardware.
+                wendy_core_init() starts it before SensorLink, so a bundled
+                SensorLink camera and microphone source replaces it.
+    endmenu
 endmenu

@@ -15,7 +15,7 @@ set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 set(EXTRA_COMPONENT_DIRS "${WENDY_LITE_ROOT}/components")
 # S31 is native-only until the pinned WAMR release supports it.
 set(EXCLUDE_COMPONENTS
-    wendy_benchmark wendy_display wendy_mosaico
+    wendy_benchmark wendy_mosaico
     wendy_wasm wendy_hal wendy_hal_export wendy_app_usb wendy_ble_export
     wendy_callback wendy_safety wendy_storage wendy_net wendy_sys
     wendy_spi wendy_otel wendy_wasi_shim wendy_uart)

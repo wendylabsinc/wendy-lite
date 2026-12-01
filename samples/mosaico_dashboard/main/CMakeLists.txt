@@ -8,7 +8,6 @@ idf_component_register(
         wendy_stdio
         wendy_net_peer
         wendy_core
-        wendy_sensor_link
         wendy_conf
         wendy_wifi
         wendy_cloud

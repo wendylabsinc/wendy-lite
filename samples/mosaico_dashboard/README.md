@@ -21,8 +21,8 @@ and the system allocator so UI allocations can use PSRAM. A four-line internal
 draw buffer is reserved at startup, avoiding per-flush DMA bounce allocations
 after the camera, audio and network drivers fragment the heap. Audio reserves
 mono DMA buffers at startup, and Wi-Fi reserves eight transmit buffers to leave
-room for camera capture and TLS. SensorLink
-initializes next, before networking. A missing camera, microphone, display, or
+room for camera capture and TLS. `wendy_core_init()`
+initializes SensorLink next, before networking. A missing camera, microphone, display, or
 IMU leaves Wendy device management running.
 
 ## Hardware and dependencies

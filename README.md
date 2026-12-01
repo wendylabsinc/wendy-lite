@@ -216,6 +216,11 @@ match the native SensorLink app. The Korvo-1 overlay has its own SensorLink back
 other board overlays leave SensorLink disabled.
 Configure a fresh build to apply these defaults, as described above.
 
+`wendy_core_init()` starts SensorLink, so a native app also keeps the camera and
+microphone. Put `CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3=y` and the board's PSRAM
+and memory settings above in the app's `sdkconfig.defaults`. An app that drives
+the camera or microphone itself leaves this option off (the default).
+
 ### ESP32-C61 notes
 
 No published `espressif/wasm-micro-runtime` release lists `esp32c61` as a supported target yet, so WASM app support -- and every component that exists solely to bridge native code to WASM guests (`wendy_wasm`, `wendy_hal`, `wendy_hal_export`, and everything `wendy_hal_export` pulls in) -- is dropped from the build on this target via `EXCLUDE_COMPONENTS` set conditionally on `IDF_TARGET` in the root `CMakeLists.txt`, rather than depending on an unofficial WAMR fork. This is target-conditioned in `CMakeLists.txt` itself (not the board argfile) so it applies however `esp32c61` gets selected as the target. The C61 also has no RMT peripheral, so the NeoPixel HAL falls back to the SPI-backed `led_strip` driver automatically on chips where it's built.
@@ -330,6 +335,9 @@ this build's `menuconfig` and rebuild.
 
 To omit onboard sensor startup, disable
 `CONFIG_WENDY_SENSOR_LINK_ESP32S31_KORVO_1` in this build's `menuconfig` and rebuild.
+`wendy_core_init()` starts the sensors and the display, so a native app with these
+options on also gets the camera, the microphones and the status page. An app that drives these
+peripherals itself leaves the options off (the default).
 The generic S31 profile does not enable these peripherals. Speaker playback,
 microSD, USB OTG and Ethernet are not initialized by the Korvo profile.
 The generic S31 profile keeps the USB Serial/JTAG management transport; the
