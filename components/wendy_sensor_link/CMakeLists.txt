@@ -1,5 +1,5 @@
 set(srcs "")
-set(priv_requires wendy_core wendy_com freertos esp_timer)
+set(priv_requires wendy_native_api wendy_com freertos esp_timer)
 
 # Keep the feature's Kconfig symbol visible without PSRAM so conditional
 # manifest dependencies can evaluate it for the generic S31 profile.

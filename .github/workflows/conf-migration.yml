@@ -1,0 +1,83 @@
+name: Configurator Migration
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+
+# A run has one compare job for each entry. A new push to a pull request
+# cancels the older run of that pull request.
+concurrency:
+  group: conf-migration-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # tools/configurator/conf_migration.yaml maps each old boards/<old_conf>.cfg
+  # to configurator values. tools/configurator/test_configure.py runs
+  # idf.py set-target with the old cfg, then tools/configure.py with the new
+  # values, and compares the two sdkconfig files. They must be the same,
+  # except the known_diffs of the entry.
+  #
+  # This job runs with Python only (no ESP-IDF, no set-target). It solves each
+  # entry, checks that the entries cover each catalog.json binary built from
+  # boards/*.cfg (same target, ESP-IDF version and preview), and makes one
+  # compare job per entry.
+  entries:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+      count: ${{ steps.matrix.outputs.count }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PyYAML
+        run: python -m pip install pyyaml
+
+      - name: Check the catalog and make the matrix
+        id: matrix
+        run: |
+          python tools/configurator/test_configure.py --matrix "$RUNNER_TEMP/matrix.json"
+          echo "matrix=$(cat "$RUNNER_TEMP/matrix.json")" >> "$GITHUB_OUTPUT"
+          echo "count=$(jq '.include | length' "$RUNNER_TEMP/matrix.json")" >> "$GITHUB_OUTPUT"
+
+  compare:
+    needs: entries
+    if: needs.entries.outputs.count != '0'
+    name: ${{ matrix.old_conf }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.entries.outputs.matrix) }}
+    container:
+      image: espressif/idf:v${{ matrix.idf_version }}
+    steps:
+      - uses: actions/checkout@v5
+
+      # The test resets dependencies.lock with git, and configure.py reads the
+      # Wendy version from git.
+      - name: Trust the checkout in the build container
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      # Two set-target runs: the old cfg, then configure.py. The script adds
+      # idf.py --preview when the new configuration gives idf_preview: true.
+      - name: Compare the old and the new sdkconfig
+        shell: bash
+        env:
+          OLD_CONF: ${{ matrix.old_conf }}
+        run: |
+          . "$IDF_PATH/export.sh"
+          python tools/configurator/test_configure.py --board "$OLD_CONF"
+
+      # Logs of both runs, both sdkconfig files and diff.txt.
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: conf-migration-${{ matrix.old_conf }}
+          path: tools/configurator/test_results/${{ matrix.old_conf }}/
+          if-no-files-found: ignore

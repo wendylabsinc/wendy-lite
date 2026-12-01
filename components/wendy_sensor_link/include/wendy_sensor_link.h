@@ -8,8 +8,10 @@ extern "C" {
 #endif
 
 /* Initializes the selected board's sensors and registers the SensorLink
- * delegate. Call once before wendy_core_init() to reserve DMA memory before
- * networking starts. Available for CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3 or
+ * delegate. wendy_core_init() calls it before networking starts, to reserve
+ * DMA memory, so the firmware and the native apps do not call it themselves.
+ * A repeated call after a successful start does nothing. Available for
+ * CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3 or
  * CONFIG_WENDY_SENSOR_LINK_ESP32S31_KORVO_1 or CONFIG_WENDY_SENSOR_LINK_MOSAICO.
  * All three boards stream camera and microphone concurrently. Korvo audio is
  * stereo; Mosaico and XIAO audio is mono.
@@ -34,10 +36,11 @@ struct wendy_sensor_link_stats {
 
 /* Lifetime counters for channel 0 (camera) or 1 (microphone), copied under a
  * lock. Available before initialization, initially all zero. Capture time
- * includes failed attempts and timeouts. A completion returns ownership of an
- * accepted buffer; it can mean transmission, cancellation, or a later refusal,
- * and is not a successful-delivery count. Queue rejections count immediate
- * core-queue refusals and do not increment submitted/completed counters. */
+ * includes failed attempts and timeouts. A frame counts as submitted and
+ * completed, with its bytes, when its done reports that the transport took
+ * it; the buffer then came back after transmission or cancellation, so this
+ * is not a successful-delivery count. Queue rejections count frames refused
+ * by wendy_core or the com task and do not increment the other counters. */
 esp_err_t wendy_sensor_link_get_stats(uint32_t channel_id, struct wendy_sensor_link_stats *stats);
 
 #ifdef __cplusplus

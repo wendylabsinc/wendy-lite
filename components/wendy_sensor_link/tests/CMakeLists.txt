@@ -7,7 +7,7 @@ find_package(Threads REQUIRED)
 add_executable(sensor_link_test sensor_link_test.c
     ../src/wendy_sensor_link.c ../src/cam_loop.c)
 target_include_directories(sensor_link_test PRIVATE stubs ../include ../src
-    ../../wendy_core/include ../../wendy_com/include ../../nanopb)
+    ../../wendy_native_api/include ../../wendy_com/include ../../nanopb)
 target_compile_options(sensor_link_test PRIVATE -UNDEBUG -Wall -Wextra -Werror
     -Wno-unused-parameter)
 
@@ -39,7 +39,7 @@ foreach(board korvo xiao mosaico)
     add_executable(${board}_sender_test concurrent_sender_test.c
         ../src/wendy_sensor_link.c ../src/cam_loop.c)
     target_include_directories(${board}_sender_test PRIVATE stubs ../include ../src
-        ../../wendy_core/include ../../wendy_com/include ../../nanopb)
+        ../../wendy_native_api/include ../../wendy_com/include ../../nanopb)
     target_compile_definitions(${board}_sender_test PRIVATE SENSOR_LINK_TEST_THREADS=1)
     target_compile_options(${board}_sender_test PRIVATE -UNDEBUG -Wall -Wextra -Werror
         -Wno-unused-parameter)
