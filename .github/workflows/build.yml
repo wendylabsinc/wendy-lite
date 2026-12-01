@@ -414,9 +414,10 @@ jobs:
 
   # Signs every released file with the Wendy code-signing service and hands the
   # signatures to the nightly and release jobs. The service accepts only this
-  # workflow on main pushes and on vX.Y.Z tags, so the job runs only there; it
-  # is the only job that can request a sign-in token. Any signing failure fails
-  # the job, and the release with it.
+  # workflow on main pushes and on vX.Y.Z tags, so the job runs only there. It
+  # and publish (GCP sign-in) are the only jobs that can request an OIDC token;
+  # only this one signs. Any signing failure fails the job, and the release
+  # with it.
   sign:
     if: (github.ref == 'refs/heads/main' && github.event_name == 'push') || startsWith(github.ref, 'refs/tags/v')
     needs: build
@@ -560,11 +561,15 @@ jobs:
 
       # The publisher lives in the WendyOS builder repo so the OS and firmware
       # publish paths share one tool. That repo is public, so the default
-      # GITHUB_TOKEN can check it out -- no separate token needed.
+      # GITHUB_TOKEN can check it out -- no separate token needed. Pinned
+      # because this job can request an OIDC token, so it must run only
+      # reviewed code: WendyOS-Builder main as of 2026-11-27. To update, set
+      # ref to the new full commit SHA from that repository.
       - name: Check out publisher tool
         uses: actions/checkout@v5
         with:
           repository: wendylabsinc/WendyOS-Builder
+          ref: 95b3a55df40e237cf8dee359d3200cd9c1e788d7
           path: builder
 
       - name: Set up Go
