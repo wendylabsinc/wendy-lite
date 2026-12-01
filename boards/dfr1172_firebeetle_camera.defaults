@@ -5,7 +5,8 @@ CONFIG_CAMERA_OV5647_MIPI_RAW8_800X640_50FPS=y
 CONFIG_CAMERA_OV5647_MIPI_DEFAULT_FMT_RAW8_800X640_50FPS=y
 CONFIG_ESP_VIDEO_ENABLE_MIPI_CSI_VIDEO_DEVICE=y
 CONFIG_ESP_VIDEO_ENABLE_ISP_VIDEO_DEVICE=y
-# Camera/ISP initialization runs on app_main before Wendy management starts.
+# wendy_core_init() starts the camera and the ISP on the main task, before
+# networking.
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
 
 # Wendy transports plus CSI and ISP each register VFS devices.

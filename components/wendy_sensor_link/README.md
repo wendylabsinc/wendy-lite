@@ -83,8 +83,9 @@ throughput. Those require validation on the board.
 
 ## FireBeetle P4 OV5647
 
-The opt-in `boards/dfr1172_firebeetle_camera.cfg` profile enables an OV5647
-on the DFR1172's 15-pin MIPI-CSI connector. Sensor control uses GPIO7 (SDA)
+`CONFIG_WENDY_SENSOR_LINK_FIREBEETLE_P4` enables an OV5647 on the DFR1172's
+15-pin MIPI-CSI connector. The configurator selects it with
+`board=dfr1172_firebeetle_2 sensor_link_av=true` (opt-in). Sensor control uses GPIO7 (SDA)
 and GPIO8 (SCL), shared with the header, with onboard pull-ups. The module
 provides its own input clock; no extra clock wire is needed. Do not enable
 this profile alongside another owner of I2C port 0. This profile is RGB-only;
@@ -96,15 +97,18 @@ actual dimensions and leaves FPS unspecified (transport dependent). Capture
 starts on subscription and stops on unsubscribe. A failed camera init leaves
 Wendy device management available without advertising a phantom camera.
 
-Build with ESP-IDF 6.0.3:
+With the Wendy CLI, select the FireBeetle 2 board and enable the SensorLink
+question. Without it, build from the repository root with ESP-IDF 6.0.3:
 
 ```sh
-cd samples/firebeetle_camera
-idf.py reconfigure build
-wendy run --device wendy-lite:/dev/cu.YOUR_PORT --detach --yes
+tools/configure.py board=dfr1172_firebeetle_2 sensor_link_av=true cloud_tunnel=true chain_algorithm=ml_dsa
+idf.py build flash
 wendy device camera list --device wendy-lite:/dev/cu.YOUR_PORT
 wendy device camera view --device wendy-lite:/dev/cu.YOUR_PORT
 ```
+
+The board overlay gives the same sdkconfig as the configure.py line above:
+`idf.py @boards/dfr1172_firebeetle_camera.cfg set-target esp32p4`.
 
 `wendy_core_init()` starts the camera before networking, in the firmware and
 in native apps built with the same configuration: they do not call

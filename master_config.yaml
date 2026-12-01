@@ -134,13 +134,14 @@ rules:
     set:
       app_type: "native"
 
-  # SensorLink camera and microphone: the XIAO user selects it, the Korvo-1
-  # always has it, the other boards never have it. SensorLink needs WASM app
-  # support off: it forces a native app.
+  # SensorLink camera and microphone: the XIAO and FireBeetle 2 user selects
+  # it (the FireBeetle 2 has a camera only), the Korvo-1 always has it, the
+  # other boards never have it. SensorLink needs WASM app support off: it
+  # forces a native app.
   - if: board == "esp32s31_korvo_1"
     set:
       sensor_link_av: true
-  - else-if: board != "seeed_xiao"
+  - else-if: board != "seeed_xiao" && board != "dfr1172_firebeetle_2"
     set:
       sensor_link_av: false
   - if: sensor_link_av
@@ -877,6 +878,24 @@ rules:
 
       CONFIG_WENDY_P4_BOARD_NAME="dfr1172_firebeetle_native"
 
+  - if: board == "dfr1172_firebeetle_2" && sensor_link_av
+    sdkconfig: |
+      # OV5647 camera (Raspberry Pi Camera V1.3) on the DFR1172 MIPI-CSI
+      # connector, over SensorLink. Camera only: no microphone.
+      CONFIG_WENDY_SENSOR_LINK_FIREBEETLE_P4=y
+      CONFIG_CAMERA_OV5647=y
+      CONFIG_CAMERA_OV5647_MIPI_RAW8_800X640_50FPS=y
+      CONFIG_CAMERA_OV5647_MIPI_DEFAULT_FMT_RAW8_800X640_50FPS=y
+      CONFIG_ESP_VIDEO_ENABLE_MIPI_CSI_VIDEO_DEVICE=y
+      CONFIG_ESP_VIDEO_ENABLE_ISP_VIDEO_DEVICE=y
+
+      # wendy_core_init() starts the camera and the ISP on the main task,
+      # before networking.
+      CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+
+      # The Wendy transports, the CSI and the ISP each register VFS devices.
+      CONFIG_VFS_MAX_COUNT=16
+
   # boards/waveshare_lcd_4b.defaults
   - if: board == "waveshare_esp32p4_lcd_4b" && app_type == "wasm"
     sdkconfig: |
@@ -942,7 +961,7 @@ display:
     default: 4MiB
   sensor_link_av:
     title: SensorLink camera and microphone
-    help: Stream the board camera and microphone through SensorLink.
+    help: Stream the board camera, and its microphone if it has one, through SensorLink.
     priority: 4
     values:
       true: Enabled
