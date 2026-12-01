@@ -5,10 +5,21 @@
 #           these values must give the same sdkconfig as
 #           idf.py @boards/<old_conf>.cfg set-target <chip from new_conf>.
 #
+# known_diffs (optional): the sdkconfig differences that are accepted, as
+#           CONFIG_X: { old: "<old value>", new: "<new value>" }
+#           Values are strings, as in sdkconfig: "y", "16384", '"text"' for a
+#           string option, "<not set>" for "# CONFIG_X is not set", "<absent>"
+#           when the option is not in that sdkconfig. The entry passes only
+#           when its differences are exactly these: a new difference fails,
+#           and a listed difference that is gone fails too.
+#
 # chain_algorithm: ml_dsa for the old builds with PSRAM (they turn
 # CONFIG_MBEDTLS_SSL_TLS1_3_SIG_MLDSA65 on), ecdsa_p256 for the others.
 #
-# Used by test_configure.py.
+# Each catalog.json binary built from boards/<board_cfg>.cfg needs an entry
+# here, with the same target, ESP-IDF version and preview.
+#
+# Used by test_configure.py, in CI by .github/workflows/conf-migration.yml.
 
 # ESP32-C5. The generic builds are a generic C5 (4 MB flash, no PSRAM), not
 # the DevKitC-1 N8R8 board, whose rules turn its PSRAM on.
@@ -22,12 +33,36 @@
 # ESP32-C6
 - old_conf: esp32c6_generic
   new_conf: { board: esp32c6_devkit_c_1_n8, app_type: wasm, wendy_net: false, cloud_tunnel: true, chain_algorithm: ecdsa_p256 }
+  # Known difference: the old build is for a 4 MB board, the DevKitC-1 N8 has
+  # 8 MB flash: other flash size and partition table.
+  known_diffs:
+    CONFIG_ESPTOOLPY_FLASHSIZE:             { old: '"4MB"',            new: '"8MB"' }
+    CONFIG_ESPTOOLPY_FLASHSIZE_4MB:         { old: "y",                new: "<not set>" }
+    CONFIG_ESPTOOLPY_FLASHSIZE_8MB:         { old: "<not set>",        new: "y" }
+    CONFIG_PARTITION_TABLE_CUSTOM_FILENAME: { old: '"partitions.csv"', new: '"partitions.net.8mb.csv"' }
+    CONFIG_PARTITION_TABLE_FILENAME:        { old: '"partitions.csv"', new: '"partitions.net.8mb.csv"' }
 - old_conf: esp32c6_generic_native
   new_conf: { board: esp32c6_devkit_c_1_n8, app_type: native, wendy_net: false, cloud_tunnel: true, chain_algorithm: ecdsa_p256 }
+  # Known difference: the old build is for a 4 MB board, the DevKitC-1 N8 has
+  # 8 MB flash: other flash size and partition table.
+  known_diffs:
+    CONFIG_ESPTOOLPY_FLASHSIZE:             { old: '"4MB"',                new: '"8MB"' }
+    CONFIG_ESPTOOLPY_FLASHSIZE_4MB:         { old: "y",                    new: "<not set>" }
+    CONFIG_ESPTOOLPY_FLASHSIZE_8MB:         { old: "<not set>",            new: "y" }
+    CONFIG_PARTITION_TABLE_CUSTOM_FILENAME: { old: '"partitions.ota.csv"', new: '"partitions.ota.8mb.csv"' }
+    CONFIG_PARTITION_TABLE_FILENAME:        { old: '"partitions.ota.csv"', new: '"partitions.ota.8mb.csv"' }
 # Known difference: the old build turns Wendy Cloud off, the configurator
 # keeps it on (cloud_tunnel false is the closest: no tunnel).
 - old_conf: esp32c6_net
   new_conf: { board: esp32c6_devkit_c_1_n8, app_type: wasm, wendy_net: true, cloud_tunnel: false, chain_algorithm: ecdsa_p256 }
+  known_diffs:
+    CONFIG_WENDY_CLOUD:                                { old: "<not set>", new: "y" }
+    CONFIG_WENDY_CLOUD_TASK_CORE_AFFINITY:             { old: "<absent>",  new: "0x7FFFFFFF" }
+    CONFIG_WENDY_CLOUD_TASK_CORE_AFFINITY_CPU0:        { old: "<absent>",  new: "<not set>" }
+    CONFIG_WENDY_CLOUD_TASK_CORE_AFFINITY_NO_AFFINITY: { old: "<absent>",  new: "y" }
+    CONFIG_WENDY_CLOUD_TASK_PRIORITY:                  { old: "<absent>",  new: "5" }
+    CONFIG_WENDY_CLOUD_TASK_STACK_SIZE:                { old: "<absent>",  new: "24576" }
+    CONFIG_WENDY_CLOUD_TUNNEL:                         { old: "<absent>",  new: "<not set>" }
 
 # ESP32-C61
 - old_conf: esp32c61_generic_native
@@ -36,10 +71,39 @@
 # ESP32-S3
 - old_conf: esp32s3_generic
   new_conf: { board: esp32s3_devkit_c_1_n8, app_type: wasm, cloud_tunnel: true, chain_algorithm: ecdsa_p256 }
+  # Known difference: the old build is for a 4 MB board, the DevKitC-1 N8 has
+  # 8 MB flash: other flash size and partition table.
+  known_diffs:
+    CONFIG_ESPTOOLPY_FLASHSIZE:             { old: '"4MB"',            new: '"8MB"' }
+    CONFIG_ESPTOOLPY_FLASHSIZE_4MB:         { old: "y",                new: "<not set>" }
+    CONFIG_ESPTOOLPY_FLASHSIZE_8MB:         { old: "<not set>",        new: "y" }
+    CONFIG_PARTITION_TABLE_CUSTOM_FILENAME: { old: '"partitions.csv"', new: '"partitions.net.8mb.csv"' }
+    CONFIG_PARTITION_TABLE_FILENAME:        { old: '"partitions.csv"', new: '"partitions.net.8mb.csv"' }
 - old_conf: esp32s3_generic_native
   new_conf: { board: esp32s3_devkit_c_1_n8, app_type: native, cloud_tunnel: true, chain_algorithm: ecdsa_p256 }
+  # Known difference: the old build is for a 4 MB board, the DevKitC-1 N8 has
+  # 8 MB flash: other flash size and partition table.
+  known_diffs:
+    CONFIG_ESPTOOLPY_FLASHSIZE:             { old: '"4MB"',                new: '"8MB"' }
+    CONFIG_ESPTOOLPY_FLASHSIZE_4MB:         { old: "y",                    new: "<not set>" }
+    CONFIG_ESPTOOLPY_FLASHSIZE_8MB:         { old: "<not set>",            new: "y" }
+    CONFIG_PARTITION_TABLE_CUSTOM_FILENAME: { old: '"partitions.ota.csv"', new: '"partitions.ota.8mb.csv"' }
+    CONFIG_PARTITION_TABLE_FILENAME:        { old: '"partitions.ota.csv"', new: '"partitions.ota.8mb.csv"' }
 - old_conf: seeed_xiao_esp32s3_native
   new_conf: { board: seeed_xiao, wendy_net: true, sensor_link_av: true, cloud_tunnel: true, chain_algorithm: ml_dsa }
+  # Known difference: wendy_net: true turns NimBLE extended advertising and
+  # scanning on. The old build has Wendy Net without them.
+  known_diffs:
+    CONFIG_BT_NIMBLE_ENABLE_PERIODIC_ADV:   { old: "<absent>",  new: "<not set>" }
+    CONFIG_BT_NIMBLE_ENABLE_PERIODIC_SYNC:  { old: "<absent>",  new: "y" }
+    CONFIG_BT_NIMBLE_EXT_ADV:               { old: "<not set>", new: "y" }
+    CONFIG_BT_NIMBLE_EXT_ADV_MAX_SIZE:      { old: "<absent>",  new: "31" }
+    CONFIG_BT_NIMBLE_EXT_ADV_V2:            { old: "<absent>",  new: "y" }
+    CONFIG_BT_NIMBLE_EXT_SCAN:              { old: "<not set>", new: "y" }
+    CONFIG_BT_NIMBLE_HCI_EVT_BUF_SIZE:      { old: "70",        new: "257" }
+    CONFIG_BT_NIMBLE_MAX_EXT_ADV_INSTANCES: { old: "<absent>",  new: "2" }
+    CONFIG_BT_NIMBLE_MAX_PERIODIC_SYNCS:    { old: "<absent>",  new: "0" }
+    CONFIG_BT_NIMBLE_TRANSPORT_EVT_SIZE:    { old: "70",        new: "257" }
 - old_conf: m5_stamp_s3_native
   new_conf: { board: m5_stamp_s3, app_type: native, cloud_tunnel: true, chain_algorithm: ecdsa_p256 }
 
@@ -48,6 +112,20 @@
   new_conf: { board: custom, chip: esp32s31, flash_size: 4MiB, app_type: native, cloud_tunnel: true, chain_algorithm: ecdsa_p256 }
 - old_conf: esp32s31_korvo_1_native
   new_conf: { board: esp32s31_korvo_1, wendy_net: true, cloud_tunnel: true, chain_algorithm: ml_dsa }
+  # Known difference: wendy_net: true turns NimBLE extended advertising and
+  # scanning on. The old build has Wendy Net without them.
+  known_diffs:
+    CONFIG_BT_NIMBLE_ENABLE_PERIODIC_ADV:          { old: "<absent>",  new: "<not set>" }
+    CONFIG_BT_NIMBLE_ENABLE_PERIODIC_SYNC:         { old: "<absent>",  new: "y" }
+    CONFIG_BT_NIMBLE_EXT_ADV:                      { old: "<not set>", new: "y" }
+    CONFIG_BT_NIMBLE_EXT_ADV_MAX_SIZE:             { old: "<absent>",  new: "31" }
+    CONFIG_BT_NIMBLE_EXT_ADV_V2:                   { old: "<absent>",  new: "y" }
+    CONFIG_BT_NIMBLE_EXT_SCAN:                     { old: "<not set>", new: "y" }
+    CONFIG_BT_NIMBLE_HCI_EVT_BUF_SIZE:             { old: "70",        new: "257" }
+    CONFIG_BT_NIMBLE_MAX_EXT_ADV_INSTANCES:        { old: "<absent>",  new: "2" }
+    CONFIG_BT_NIMBLE_MAX_PERIODIC_ADVERTISER_LIST: { old: "<absent>",  new: "5" }
+    CONFIG_BT_NIMBLE_MAX_PERIODIC_SYNCS:           { old: "<absent>",  new: "0" }
+    CONFIG_BT_NIMBLE_TRANSPORT_EVT_SIZE:           { old: "70",        new: "257" }
 
 # ESP32-P4
 - old_conf: dfr1172_firebeetle
