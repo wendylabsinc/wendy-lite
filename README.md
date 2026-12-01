@@ -819,3 +819,49 @@ commands, connection limits and hardware requirements.
 
 See [Bluetooth radio settings](docs/bluetooth-radio.md) to select a mesh BLE
 profile or configure device-wide transmit power on ESP32-C5/C6.
+
+## Verifying release signatures
+
+Every file on the `nightly` pre-release and on each `vX.Y.Z` release (the
+flash images, the radio companion image and `catalog.json`) is signed by
+Wendy's code-signing service. Each file `<file>` gets two detached CMS
+signatures over its SHA-384, attached to the same GitHub release:
+
+- `<file>.mldsa.p7s`: ML-DSA-65 (post-quantum).
+- `<file>.ecdsa.p7s`: ECDSA P-384.
+
+The copies in the public image bucket have no signatures yet, and nothing
+checks these signatures automatically yet; the commands below are a manual
+check.
+
+Each signature carries its signing certificate and the CA certificates above
+it. The signing certificate's "CA Issuers" URL names its CA certificate, served
+at `https://crl.pki.wendy.dev/<ca-id>/ca.der`:
+
+    openssl pkcs7 -inform DER -in <file>.ecdsa.p7s -print_certs -text -noout | grep -E 'Subject:|CA Issuers'
+    curl -fsSO https://crl.pki.wendy.dev/<ca-id>/ca.der
+    openssl x509 -inform DER -in ca.der -out ecdsa-ca.pem
+
+Take that URL only if it is on `crl.pki.wendy.dev`, and do the same for the
+`.mldsa.p7s` file to get `mldsa-ca.pem`. The certificates in a signature are
+supplied with it, so trust comes only from the CA certificate you download.
+
+ECDSA signature (OpenSSL 3 or later; use `-purpose any` if yours does not
+know `codesign`):
+
+    openssl cms -verify -binary -inform DER -in <file>.ecdsa.p7s -content <file> \
+      -CAfile ecdsa-ca.pem -partial_chain -purpose codesign -no_check_time -out /dev/null
+
+ML-DSA signature: the ML-DSA key signs the file's SHA-384 digest, not the file,
+so check it against the digest. This needs OpenSSL 4.0 or later. OpenSSL 3.5
+and 3.6 cannot check ML-DSA CMS signatures without signed attributes, and
+LibreSSL (the macOS default) has no ML-DSA.
+
+    openssl dgst -sha384 -binary <file> > <file>.sha384
+    openssl cms -verify -binary -inform DER -in <file>.mldsa.p7s -content <file>.sha384 \
+      -CAfile mldsa-ca.pem -partial_chain -purpose codesign -no_check_time -out /dev/null
+
+Each prints `CMS Verification successful`. Signing certificates are valid for
+30 days and each signature embeds a timestamp of when it was made, but
+`openssl cms` does not check that timestamp. `-no_check_time` skips the time
+check so older releases still verify.

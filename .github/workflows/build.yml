@@ -26,6 +26,10 @@ jobs:
           # stored as asset_name here for downstream jobs to use.
           echo "matrix=$(jq -c '{include: (.binaries | map({idf_version: "v6.0.3", preview: false, project_dir: "."} + . + {asset_name: ("wendy_mcu_" + .name)}))}' catalog.json)" >> "$GITHUB_OUTPUT"
 
+      # The sign job only runs on main and tags; test its script on every run.
+      - name: Test the release signing script
+        run: python3 .github/scripts/codesign_files_test.py
+
   build:
     needs: catalog
     runs-on: ubuntu-latest
@@ -408,9 +412,57 @@ jobs:
             build/${{ matrix.asset_name }}_companion.id
           if-no-files-found: error
 
+  # Signs every released file with the Wendy code-signing service and hands the
+  # signatures to the nightly and release jobs. The service accepts only this
+  # workflow on main pushes and on vX.Y.Z tags, so the job runs only there; it
+  # is the only job that can request a sign-in token. Any signing failure fails
+  # the job, and the release with it.
+  sign:
+    if: (github.ref == 'refs/heads/main' && github.event_name == 'push') || startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write   # sign-in to the code-signing service
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+
+      - name: Get code-signing token
+        id: codesign-token
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          result-encoding: string
+          script: return await core.getIDToken('pki.wendy.dev')
+
+      - name: Sign release files
+        env:
+          CODESIGN_URL: https://codesign.pki.wendy.dev/v1/sign/blob
+          CODESIGN_TOKEN: ${{ steps.codesign-token.outputs.result }}
+        run: |
+          set -euo pipefail
+          # The same files the nightly and release jobs publish.
+          jq -r '.binaries[] |
+            "wendy_mcu_\(.name)/wendy_mcu_\(.name).bin",
+            (select(.companion) | "wendy_mcu_\(.name)_companion/wendy_mcu_\(.name)_companion.bin")
+          ' catalog.json > "$RUNNER_TEMP/release-files"
+          echo catalog.json >> "$RUNNER_TEMP/release-files"
+          .github/scripts/codesign-files.sh signatures < "$RUNNER_TEMP/release-files"
+
+      - name: Upload signatures
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signatures
+          path: signatures/
+          if-no-files-found: error
+
   nightly:
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    needs: build
+    needs: [build, sign]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -449,11 +501,12 @@ jobs:
             --title "Nightly" \
             --notes "Automated nightly build from \`main\` ($(date -u '+%Y-%m-%d %H:%M UTC')), commit ${{ github.sha }}" \
             "${binaries[@]}" \
-            catalog.json
+            catalog.json \
+            signatures/*.p7s
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, sign]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -473,6 +526,7 @@ jobs:
             jq -r '.binaries[] | "wendy_mcu_\(.name)/wendy_mcu_\(.name).bin"' catalog.json
             jq -r '.binaries[] | select(.companion) | "wendy_mcu_\(.name)_companion/wendy_mcu_\(.name)_companion.bin"' catalog.json
             echo catalog.json
+            echo 'signatures/*.p7s'
             echo EOF
           } >> "$GITHUB_OUTPUT"
 
