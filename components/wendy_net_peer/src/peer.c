@@ -1676,7 +1676,7 @@ static int setup_hello(struct peer_state *link)
     link->carrier.stall_timeout_us = INT64_C(30000000);
     link->carrier.frame_timeout_us = INT64_C(90000000);
     link->carrier.priority_reserve = 2048;
-    if (link->candidate.medium == WN_ESPNOW && link->tls_channel->input.storage) {
+    if (link->tls_channel->input.storage) {
         link->carrier.batch_ip = true;
         wendy_pki_retain_input_record(link->connection, WNC_IP_BATCH_BYTES + 256);
     }
@@ -1745,15 +1745,20 @@ static int advance_setup(struct peer_state *link, int64_t now)
 }
 static struct wna_channel *allocate_carrier_channel(const struct wn_candidate *candidate)
 {
-    enum { ESPNOW_IO_BYTES = 6 * 1024 };
-    if (candidate->medium == WN_ESPNOW &&
+    enum { BUFFERED_IO_BYTES = 6 * 1024 };
+    bool use_external_buffers = candidate->medium == WN_ESPNOW;
+#if CONFIG_IDF_TARGET_ESP32S3
+    /* Let S3 Wi-Fi transit carry complete TLS records through the BIO. */
+    use_external_buffers |= candidate->medium == WN_LAN;
+#endif
+    if (use_external_buffers &&
         wendy_net_memory_scope_current().placement == WENDY_NET_MEMORY_EXTERNAL) {
-        struct wna_channel *channel = wendy_net_calloc(1, sizeof *channel + 2 * ESPNOW_IO_BYTES);
+        struct wna_channel *channel = wendy_net_calloc(1, sizeof *channel + 2 * BUFFERED_IO_BYTES);
         if (channel) {
             uint8_t *storage = (uint8_t *)(channel + 1);
             channel->input.storage = storage;
-            channel->output.storage = storage + ESPNOW_IO_BYTES;
-            channel->input.capacity = channel->output.capacity = ESPNOW_IO_BYTES;
+            channel->output.storage = storage + BUFFERED_IO_BYTES;
+            channel->input.capacity = channel->output.capacity = BUFFERED_IO_BYTES;
             return channel;
         }
     }

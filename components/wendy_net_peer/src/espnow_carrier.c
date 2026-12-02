@@ -46,6 +46,7 @@ _Static_assert(IP_MTU + HEADER_SIZE <= ESP_NOW_MAX_DATA_LEN_V2,
 /* Larger data queues live in PSRAM. Keep the constrained profile's small
  * actor-driven queues, including its original internal memory requirement. */
 enum { WORKER_QUEUE_DEPTH = 24, WORKER_RX_BUDGET = 8, SEND_TIMEOUT_MS = 2000 };
+enum { TX_RETRY_DELAY_US = 10000, TX_MAX_RETRIES = 3 };
 enum { IPV6_HEADER_SIZE = 40, TCP_HEADER_SIZE = 20 };
 enum { PRESENCE = 1, IPV6 = 2 };
 static const uint8_t broadcast[6] = {255, 255, 255, 255, 255, 255};
@@ -722,25 +723,40 @@ static void deliver_ip(const struct frame *packet, bool accepting)
         pbuf_free(p);
 }
 
-static bool submit_frame(const struct frame *packet, unsigned current, int64_t now)
+static esp_err_t submit_frame(const struct frame *packet, unsigned current, int64_t now)
 {
     if (packet->generation != current || atomic_load(&generation) != current ||
         atomic_load(&radio_paused))
-        return false;
+        return ESP_ERR_INVALID_STATE;
     atomic_store(&send_deadline_ms, send_timeout_at(now));
-    if (radio_send(packet) == ESP_OK)
-        return true;
-    atomic_store(&send_deadline_ms, 0);
+    esp_err_t result = radio_send(packet);
+    if (result != ESP_OK)
+        atomic_store(&send_deadline_ms, 0);
+    return result;
+}
+
+static bool tx_buffers_busy(esp_err_t result)
+{
+#if CONFIG_IDF_TARGET_ESP32S3
+    return result == ESP_ERR_ESPNOW_NO_MEM;
+#else
+    (void)result;
     return false;
+#endif
 }
 
 static void run_radio(void *context)
 {
     (void)context;
+    struct frame outgoing;
+    unsigned retries = 0;
+    int64_t retry_at = 0;
+    TickType_t wait = portMAX_DELAY;
     for (;;) {
-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        ulTaskNotifyTake(pdTRUE, wait);
         if (atomic_load(&worker_stop))
             break;
+        wait = portMAX_DELAY;
         unsigned current = atomic_load(&generation);
         if (!(current & 1u))
             continue;
@@ -751,11 +767,28 @@ static void run_radio(void *context)
             if (packet.generation == current && memcmp(packet.mac, station, 6))
                 deliver_ip(&packet, atomic_load(&accepting_connections));
         }
-        if (!atomic_load(&radio_paused) && !atomic_load(&send_deadline_ms) &&
-            (xQueueReceive(advertisements, &packet, 0) == pdTRUE ||
-             xQueueReceive(tx, &packet, 0) == pdTRUE) &&
-            !submit_frame(&packet, current, esp_timer_get_time()) && uxQueueMessagesWaiting(tx))
-            xTaskNotifyGive(xTaskGetCurrentTaskHandle());
+        if (!atomic_load(&radio_paused) && !atomic_load(&send_deadline_ms)) {
+            int64_t now = esp_timer_get_time();
+            if (now >= retry_at &&
+                (retries || xQueueReceive(advertisements, &outgoing, 0) == pdTRUE ||
+                 xQueueReceive(tx, &outgoing, 0) == pdTRUE)) {
+                esp_err_t result = submit_frame(&outgoing, current, now);
+                if (tx_buffers_busy(result) && retries < TX_MAX_RETRIES) {
+                    /* Keep the rejected frame at the head while the driver drains.
+                     * RX and shutdown notifications can still wake the worker. */
+                    retries++;
+                    retry_at = esp_timer_get_time() + TX_RETRY_DELAY_US;
+                } else {
+                    retries = 0;
+                    retry_at = 0;
+                    if (result != ESP_OK &&
+                        (uxQueueMessagesWaiting(tx) || uxQueueMessagesWaiting(advertisements)))
+                        xTaskNotifyGive(xTaskGetCurrentTaskHandle());
+                }
+            }
+            if (retries)
+                wait = pdMS_TO_TICKS((retry_at - now + 999) / 1000) + 1;
+        }
         if (uxQueueMessagesWaiting(data_rx)) {
             xTaskNotifyGive(xTaskGetCurrentTaskHandle());
             vTaskDelay(1);
