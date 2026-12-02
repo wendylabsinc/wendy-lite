@@ -22,7 +22,8 @@ static int sensor_client;
 static enum wcom_sensor_link_result subscription_result = WCOM_SENSOR_LINK_OK;
 static bool resetting;
 
-int64_t esp_timer_get_time(void) { return 1000; }
+static int64_t now_us = 1000, tick_us;
+int64_t esp_timer_get_time(void) { return now_us += tick_us; }
 
 ssize_t wendy_com_uart_read(wendy_com_uart_t *uart, void *data, size_t size) { return -1; }
 ssize_t wendy_com_uart_write(wendy_com_uart_t *uart, const void *data, size_t size) { return -1; }
@@ -151,6 +152,32 @@ static WendyComResult command(struct wire *wire, int id, uint8_t channel, pb_siz
     return response.msg.response.result;
 }
 
+/* esp_timer_get_time() is the clock the producers stamp SensorData.ts_us with. */
+static void check_ping_reply(struct wire *wire, int id, uint8_t channel)
+{
+    WendyComMessage ping = WendyComMessage_init_zero;
+    ping.which_msg = WendyComMessage_command_tag;
+    ping.msg.command.request_id = 91;
+    ping.msg.command.which_params = WendyComCommand_ping_tag;
+    const int64_t arrival = 5000000;
+    now_us = arrival;
+    tick_us = 3;
+    WendyComMessage reply = exchange(wire, id, channel, &ping);
+    int64_t written = now_us;
+    now_us = 1000;
+    tick_us = 0;
+    const WendyComResponse *response = &reply.msg.response;
+    assert(reply.which_msg == WendyComMessage_response_tag && response->request_id == 91);
+    assert(response->result == WendyComResult_WENDY_COM_RESULT_OK);
+    assert(response->which_data == WendyComResponse_ping_tag);
+    const wendy_lite_sensorlink_Ping *times = &response->data.ping;
+    /* The command carries no ts_us; request_id pairs the answer with it. */
+    assert(times->ts_us == 0 && times->has_rx_us && times->has_tx_us);
+    assert(times->rx_us == (uint64_t)arrival + 3);
+    assert(times->rx_us < times->tx_us && times->tx_us <= (uint64_t)written);
+    assert((times->tx_us - times->rx_us) % 3 == 0);
+}
+
 static void channel_state(struct wire *wire, int id, uint8_t channel, bool open)
 {
     WendyComMessage message = WendyComMessage_init_zero;
@@ -256,6 +283,7 @@ int main(void)
     unsigned initial_management = management_calls;
     assert(command(&wire, full, 0, WendyComCommand_app_start_tag) == WendyComResult_WENDY_COM_RESULT_OK);
     assert(management_calls == initial_management + 1);
+    check_ping_reply(&wire, full, 0);
     console_input(&wire, full, 0);
     assert(stdin_calls == 1);
     resetting = true;

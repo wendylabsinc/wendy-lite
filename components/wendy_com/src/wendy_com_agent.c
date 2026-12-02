@@ -12,6 +12,7 @@
 #include "wendy_com_capabilities.h"
 #include "wendy_com_msg.pb.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include <pb_decode.h>
 #include <pb_encode.h>
 
@@ -43,6 +44,10 @@ struct _agent_link {
     uint32_t net_reply_token;
     uint32_t bluetooth_power_reply_token;
     uint32_t rx_channel; // channel of the inbound message currently being handled
+    // When that message's header arrived. Read from esp_timer_get_time()
+    // because the producers stamp SensorData.ts_us with it, and a ping
+    // reply must be on the clock ts_us is on.
+    uint64_t rx_us;
     struct wcom_agent_msg_header header;
     struct wcom_rx_chunk rx_chunk;
     struct wcom_tx_chunk tx_chunks[2];
@@ -490,6 +495,12 @@ static void _process_command(struct _agent_link *link, const WendyComCommand *cm
     }
     case WendyComCommand_ping_tag:
         resp->result = wcom_cmd_ping();
+        resp->which_data = WendyComResponse_ping_tag;
+        // tx_us is read last: only the encoding of this reply may follow it.
+        resp->data.ping = (wendy_lite_sensorlink_Ping){
+            .has_rx_us = true, .rx_us = link->rx_us,
+            .has_tx_us = true, .tx_us = (uint64_t)esp_timer_get_time(),
+        };
         break;
     case WendyComCommand_reboot_tag:
         resp->result = wcom_cmd_reboot(
@@ -796,12 +807,14 @@ static void _start_recv_body(struct _agent_link *link)
 
 static void _done_recv_header(int link_id, const struct wcom_rx_chunk *chunk, bool success)
 {
+    uint64_t rx_us = (uint64_t)esp_timer_get_time();
     if (!success)
         return;
     struct _agent_link *link = _get_rx_chunk_link(chunk);
     assert(link);
     if (link_id != link->link_id)
         return;
+    link->rx_us = rx_us;
 
     if (link->header.magic != WCOM_AGENT_MSG_MAGIC ||
         link->header.version != WCOM_AGENT_MSG_VERSION) {
