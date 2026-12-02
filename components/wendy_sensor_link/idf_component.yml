@@ -30,7 +30,8 @@ dependencies:
     path: components/mosaico_module_camera
     rules:
       - if: "target == esp32s31 && ($CONFIG{WENDY_SENSOR_LINK_ESP32S31_KORVO_1} == False && $CONFIG{WENDY_SENSOR_LINK_MOSAICO} == True)"
+  # ESP-IDF also omits the IMX219 symbol when the FireBeetle camera is off.
   mushbraindave/esp_cam_sensor_imx:
     version: "0.4.0"
     rules:
-      - if: "target == esp32p4 && $CONFIG{WENDY_FIREBEETLE_CAMERA_IMX219} == True"
+      - if: "target == esp32p4 && ($CONFIG{WENDY_CORE_WASM_APP_SUPPORT} == False && ($CONFIG{WENDY_SENSOR_LINK_FIREBEETLE_P4} == True && $CONFIG{WENDY_FIREBEETLE_CAMERA_IMX219} == True))"
