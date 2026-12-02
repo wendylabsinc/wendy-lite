@@ -76,6 +76,7 @@ rules:
       flash_size: 16MiB
       psram_size: 32MiB
       hosted_c6_sdio: true
+      espnow_companion: true
       wendy_net: true
   - if: board == "seeed_xiao"
     set:
@@ -104,10 +105,12 @@ rules:
       flash_size: 32MiB
       psram_size: 32MiB
       hosted_c6_sdio: true
+      espnow_companion: false
       wendy_net: true
   - if: chip != "esp32p4" || board == "custom"
     set:
       hosted_c6_sdio: false
+      espnow_companion: false
 
   # select the ESP-IDF version
   # tools/configure.py checks that the active ESP-IDF has this version, and adds
@@ -121,16 +124,10 @@ rules:
       idf_version: "6.0.3"
       idf_preview: false
 
-  # ESP-NOW companion: the radio of the FireBeetle 2 ESP32-P4 is an ESP32-C6
-  # that runs the espnow_companion firmware (tools/espnow-companion/build.sh).
-  # This firmware has its own ESP-IDF version: espnow_companion_idf must be
-  # the idf_version of build.sh.
-  - if: board == "dfr1172_firebeetle_2"
-    set:
-      espnow_companion: true
-  - else:
-    set:
-      espnow_companion: false
+  # FireBeetle supports installing the Wendy ESP-NOW bridge through the P4.
+  # Waveshare uses factory ESP-Hosted firmware. The host requires a bridge
+  # response at runtime to start the ESP-NOW carrier.
+  # The bridge image uses the ESP-IDF version pinned in tools/espnow-companion/build.sh.
   - if: espnow_companion
     set:
       espnow_companion_idf: "6.0.3"
