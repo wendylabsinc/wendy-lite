@@ -354,7 +354,7 @@ static void test_sender_init_failure_retry(bool events_fail)
     fail_task = !events_fail;
     assert(wendy_sensor_link_init() == ESP_ERR_NO_MEM);
     assert(!registrations && !delegate && camera_deinits == 1 && mic_deinits == 1);
-    assert(cam_loop_start(7, 0) == WCOM_SENSOR_LINK_FAIL);
+    assert(cam_loop_start_many(7, (uint32_t[]){0}, 1, NULL) == WCOM_SENSOR_LINK_FAIL);
     assert(event_deletes == (events_fail ? 0u : 1u));
     fail_events = fail_task = false;
     assert(wendy_sensor_link_init() == ESP_OK);
@@ -371,7 +371,7 @@ static void run_senders_until_idle(void)
 
 static void test_subscription_lifecycle(void)
 {
-    assert(cam_loop_start(7, 0) == WCOM_SENSOR_LINK_FAIL);
+    assert(cam_loop_start_many(7, (uint32_t[]){0}, 1, NULL) == WCOM_SENSOR_LINK_FAIL);
     initialize();
     const uint32_t pair[] = {0, 1}, twice[] = {0, 0}, three[] = {0, 1, 0};
     assert(delegate->on_sensor_link_subscribe(7, NULL, 0) == WCOM_SENSOR_LINK_OK);

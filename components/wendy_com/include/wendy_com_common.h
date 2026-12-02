@@ -103,7 +103,10 @@ enum wcom_sensor_link_result {
     WCOM_SENSOR_LINK_OK = 0,
     WCOM_SENSOR_LINK_FAIL,
     WCOM_SENSOR_LINK_BUSY,
+    WCOM_SENSOR_LINK_PENDING,
 };
+
+typedef void (*wcom_sensor_link_subscribe_done_t)(int client_id, enum wcom_sensor_link_result result);
 
 struct wcom_sensor_link_delegate {
     // Fill up to max_sensors entries of `sensors`; set *sensor_count to how
@@ -127,6 +130,12 @@ struct wcom_sensor_link_delegate {
     // out, so the producer must still wait for it before reusing its buffer.
     // Either way this is a cue to stop capturing, not to send anything more.
     void (*on_sensor_link_disconnected)(int client_id);
+    // Optional alternative to on_sensor_link_subscribe. On PENDING, copy the
+    // request before returning and call done exactly once on the com task.
+    // Disconnect may arrive before done, and cancels the pending subscription.
+    enum wcom_sensor_link_result (*on_sensor_link_subscribe_async)(
+        int client_id, const uint32_t *channel_ids, size_t count,
+        wcom_sensor_link_subscribe_done_t done);
 };
 
 // An operation to run on the com task. Set `func`; `next` belongs to the queue

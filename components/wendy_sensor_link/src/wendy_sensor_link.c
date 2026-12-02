@@ -67,8 +67,8 @@ static enum wcom_sensor_link_result sensor_link_get_manifest(
     return WCOM_SENSOR_LINK_OK;
 }
 
-static enum wcom_sensor_link_result sensor_link_subscribe(
-    int client_id, const uint32_t *channel_ids, size_t count)
+static enum wcom_sensor_link_result subscribe_channels(
+    int client_id, const uint32_t *channel_ids, size_t count, wcom_sensor_link_subscribe_done_t done)
 {
     if (count == 0) {
         return WCOM_SENSOR_LINK_OK;
@@ -92,9 +92,16 @@ static enum wcom_sensor_link_result sensor_link_subscribe(
         }
         return WCOM_SENSOR_LINK_FAIL;
     }
-    return cam_loop_start_many(client_id, channel_ids, count);
+    return cam_loop_start_many(client_id, channel_ids, count, done);
 }
 
+#if !CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
+static enum wcom_sensor_link_result sensor_link_subscribe(
+    int client_id, const uint32_t *channel_ids, size_t count)
+{
+    return subscribe_channels(client_id, channel_ids, count, NULL);
+}
+#endif
 static enum wcom_sensor_link_result sensor_link_unsubscribe(
     int client_id, const uint32_t *channel_ids, size_t count)
 {
@@ -124,7 +131,11 @@ static void sensor_link_disconnected(int client_id)
 
 static const struct wcom_sensor_link_delegate s_delegate = {
     .on_sensor_link_get_manifest = sensor_link_get_manifest,
+#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
+    .on_sensor_link_subscribe_async = subscribe_channels,
+#else
     .on_sensor_link_subscribe = sensor_link_subscribe,
+#endif
     .on_sensor_link_unsubscribe = sensor_link_unsubscribe,
     .on_sensor_link_disconnected = sensor_link_disconnected,
 };

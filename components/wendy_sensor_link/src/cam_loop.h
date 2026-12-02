@@ -24,12 +24,11 @@ enum {
     CAM_CHANNEL_COUNT,
 };
 
-/* Reserves the physical sender shared by alternate camera channels.
- * Returns BUSY while another subscription owns it or it is stopping. */
-enum wcom_sensor_link_result cam_loop_start(int client_id, uint32_t channel_id);
-/* Atomically validates and reserves all requested channels. The caller
- * serializes this with other subscription and disconnect commands. */
-enum wcom_sensor_link_result cam_loop_start_many(int client_id, const uint32_t *channel_ids, size_t count);
+/* Atomically validates and reserves all requested channels. Returns BUSY
+ * while an input is owned by another stream or stopping. XIAO requires a
+ * callback for deferred camera preparation. Call on the com task. */
+enum wcom_sensor_link_result cam_loop_start_many(
+    int client_id, const uint32_t *channel_ids, size_t count, wcom_sensor_link_subscribe_done_t done);
 
 /* Stops the stream matching (client_id, channel_id) as soon as possible,
  * or cancels it if it was only latched and not yet started. No-op if

@@ -45,6 +45,10 @@ static bool camera_held;
 #if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
 static bool active_vga;
 static bool reject_vga;
+static bool hold_preparation, preparing;
+static struct wcom_operation *prepare_reply;
+static int replied_client;
+static enum wcom_sensor_link_result reply_result;
 #endif
 static struct {
     int client;
@@ -163,6 +167,12 @@ esp_err_t cam_capture_select_mode(bool vga)
 {
     pthread_mutex_lock(&state_lock);
     assert(!camera_held);
+    preparing = true;
+    pthread_cond_broadcast(&state_changed);
+    while (hold_preparation) {
+        pthread_cond_wait(&state_changed, &state_lock);
+    }
+    preparing = false;
     if (vga && reject_vga) {
         pthread_mutex_unlock(&state_lock);
         return ESP_FAIL;
@@ -224,7 +234,19 @@ void wendy_sensor_register_source(const struct wcom_sensor_link_delegate *source
     assert(!delegate);
     delegate = source;
 }
+#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
+void wcom_exec(struct wcom_operation *operation)
+{
+    // Real WendyCom executes this on its command task, not on the sender.
+    pthread_mutex_lock(&state_lock);
+    assert(!prepare_reply);
+    prepare_reply = operation;
+    pthread_cond_broadcast(&state_changed);
+    pthread_mutex_unlock(&state_lock);
+}
+#else
 void wcom_exec(struct wcom_operation *operation) { operation->func(operation); }
+#endif
 enum wendy_sensor_result wendy_sensor_stream_begin(int client, uint32_t channel)
 {
     pthread_mutex_lock(&state_lock);
@@ -293,9 +315,71 @@ static void complete(unsigned channel)
     pthread_mutex_unlock(&state_lock);
     done(client, channel, WENDY_SENSOR_OK);
 }
+#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
+static void on_subscription_reply(int client_id, enum wcom_sensor_link_result result)
+{
+    replied_client = client_id;
+    reply_result = result;
+}
+
+static enum wcom_sensor_link_result request_subscription(int client, const uint32_t *channels, size_t count)
+{
+    return delegate->on_sensor_link_subscribe_async(client, channels, count, on_subscription_reply);
+}
+
+static enum wcom_sensor_link_result receive_subscription_reply(int client)
+{
+    struct timespec deadline;
+    clock_gettime(CLOCK_REALTIME, &deadline);
+    deadline.tv_sec += 2;
+    pthread_mutex_lock(&state_lock);
+    while (!prepare_reply) {
+        assert(!pthread_cond_timedwait(&state_changed, &state_lock, &deadline));
+    }
+    struct wcom_operation *reply = prepare_reply;
+    prepare_reply = NULL;
+    pthread_mutex_unlock(&state_lock);
+    replied_client = 0;
+    reply->func(reply);
+    assert(replied_client == client);
+    return reply_result;
+}
+
+static void wait_for_preparation(void)
+{
+    struct timespec deadline;
+    clock_gettime(CLOCK_REALTIME, &deadline);
+    deadline.tv_sec += 2;
+    pthread_mutex_lock(&state_lock);
+    while (!preparing) {
+        assert(!pthread_cond_timedwait(&state_changed, &state_lock, &deadline));
+    }
+    assert(!prepare_reply);
+    pthread_mutex_unlock(&state_lock);
+}
+
+static void set_preparation_hold(bool hold)
+{
+    pthread_mutex_lock(&state_lock);
+    hold_preparation = hold;
+    pthread_cond_broadcast(&state_changed);
+    pthread_mutex_unlock(&state_lock);
+}
+#endif
+
+static enum wcom_sensor_link_result subscribe_many(int client, const uint32_t *channels, size_t count)
+{
+#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
+    enum wcom_sensor_link_result result = request_subscription(client, channels, count);
+    return result == WCOM_SENSOR_LINK_PENDING ? receive_subscription_reply(client) : result;
+#else
+    return delegate->on_sensor_link_subscribe(client, channels, count);
+#endif
+}
+
 static enum wcom_sensor_link_result subscribe(int client, uint32_t channel)
 {
-    return delegate->on_sensor_link_subscribe(client, &channel, 1);
+    return subscribe_many(client, &channel, 1);
 }
 static void concurrent(void)
 {
@@ -310,7 +394,7 @@ static void concurrent(void)
     assert(sensors[0].input_id == 0 && sensors[1].input_id == 1);
     assert(sensors[1].format.audio.channels == MIC_CHANNELS);
     uint32_t pair[] = {0, 1};
-    assert(delegate->on_sensor_link_subscribe(7, pair, 2) == WCOM_SENSOR_LINK_OK);
+    assert(subscribe_many(7, pair, 2) == WCOM_SENSOR_LINK_OK);
     wait_state(0, true);
     wait_state(1, true);
     assert(subscribe(8, 0) == WCOM_SENSOR_LINK_BUSY);
@@ -367,14 +451,15 @@ static void modes(void)
     assert(sensors[2].format.video.width == 640 && sensors[2].format.video.height == 480);
 
     uint32_t camera_modes[] = {CAM_CHANNEL_PRIMARY, CAM_CHANNEL_VGA};
-    assert(delegate->on_sensor_link_subscribe(7, camera_modes, 2) == WCOM_SENSOR_LINK_FAIL);
+    assert(subscribe_many(7, camera_modes, 2) == WCOM_SENSOR_LINK_FAIL);
     uint32_t vga_and_mic[] = {CAM_CHANNEL_VGA, CAM_CHANNEL_MICROPHONE};
     reject_vga = true;
-    assert(delegate->on_sensor_link_subscribe(6, vga_and_mic, 2) == WCOM_SENSOR_LINK_FAIL);
+    assert(request_subscription(6, vga_and_mic, 2) == WCOM_SENSOR_LINK_PENDING);
+    assert(receive_subscription_reply(6) == WCOM_SENSOR_LINK_FAIL);
     reject_vga = false;
     // Failure left the microphone available for a different client.
     uint32_t pair[] = {CAM_CHANNEL_PRIMARY, CAM_CHANNEL_MICROPHONE};
-    assert(delegate->on_sensor_link_subscribe(7, pair, 2) == WCOM_SENSOR_LINK_OK);
+    assert(subscribe_many(7, pair, 2) == WCOM_SENSOR_LINK_OK);
     wait_state(CAM_CHANNEL_PRIMARY, true);
     wait_state(CAM_CHANNEL_MICROPHONE, true);
     assert(subscribe(7, CAM_CHANNEL_VGA) == WCOM_SENSOR_LINK_BUSY);
@@ -384,7 +469,20 @@ static void modes(void)
     wait_cancel(CAM_CHANNEL_PRIMARY);
     assert(subscribe(7, CAM_CHANNEL_VGA) == WCOM_SENSOR_LINK_BUSY);
     complete(CAM_CHANNEL_PRIMARY);
-    for (unsigned i = 0; i < 1000 && subscribe(7, CAM_CHANNEL_VGA) == WCOM_SENSOR_LINK_BUSY; ++i) usleep(1000);
+    set_preparation_hold(true);
+    enum wcom_sensor_link_result next = WCOM_SENSOR_LINK_BUSY;
+    for (unsigned i = 0; i < 1000 && next == WCOM_SENSOR_LINK_BUSY; ++i) {
+        next = request_subscription(7, &camera_modes[1], 1);
+        if (next == WCOM_SENSOR_LINK_BUSY)
+            usleep(1000);
+    }
+    assert(next == WCOM_SENSOR_LINK_PENDING);
+    wait_for_preparation();
+    assert(subscribe(8, CAM_CHANNEL_PRIMARY) == WCOM_SENSOR_LINK_BUSY);
+    complete(CAM_CHANNEL_MICROPHONE);
+    wait_state(CAM_CHANNEL_MICROPHONE, true);
+    set_preparation_hold(false);
+    assert(receive_subscription_reply(7) == WCOM_SENSOR_LINK_OK);
     wait_state(CAM_CHANNEL_VGA, true);
 
     delegate->on_sensor_link_disconnected(7);
@@ -392,9 +490,23 @@ static void modes(void)
     wait_cancel(CAM_CHANNEL_MICROPHONE);
     complete(CAM_CHANNEL_VGA);
     complete(CAM_CHANNEL_MICROPHONE);
-    for (unsigned i = 0; i < 1000 && subscribe(8, CAM_CHANNEL_PRIMARY) == WCOM_SENSOR_LINK_BUSY; ++i) usleep(1000);
-    wait_state(CAM_CHANNEL_PRIMARY, true);
+    set_preparation_hold(true);
+    next = WCOM_SENSOR_LINK_BUSY;
+    for (unsigned i = 0; i < 1000 && next == WCOM_SENSOR_LINK_BUSY; ++i) {
+        next = request_subscription(8, camera_modes, 1);
+        if (next == WCOM_SENSOR_LINK_BUSY)
+            usleep(1000);
+    }
+    assert(next == WCOM_SENSOR_LINK_PENDING);
+    wait_for_preparation();
     delegate->on_sensor_link_disconnected(8);
+    assert(subscribe(9, CAM_CHANNEL_PRIMARY) == WCOM_SENSOR_LINK_BUSY);
+    set_preparation_hold(false);
+    assert(receive_subscription_reply(8) == WCOM_SENSOR_LINK_FAIL);
+    assert(subscribe(9, CAM_CHANNEL_PRIMARY) == WCOM_SENSOR_LINK_OK);
+    wait_state(CAM_CHANNEL_PRIMARY, true);
+    assert(streams[CAM_CHANNEL_PRIMARY].client == 9 && streams[CAM_CHANNEL_PRIMARY].frames == 2);
+    delegate->on_sensor_link_disconnected(9);
     wait_cancel(CAM_CHANNEL_PRIMARY);
     complete(CAM_CHANNEL_PRIMARY);
 }

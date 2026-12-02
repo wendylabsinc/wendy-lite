@@ -22,6 +22,7 @@ static const char *TAG = "cam_loop";
 #define STOP_BIT (1 << 1)
 #define START_BIT (1 << 2)
 #define CONTROL_DONE_BIT (1 << 3)
+#define PREPARE_BIT (1 << 4)
 
 // One sender per physical input. Alternate video modes share the camera sender.
 #define SENDER_COUNT 2
@@ -39,6 +40,23 @@ struct sender {
 };
 
 static struct sender s_senders[SENDER_COUNT];
+#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
+static void finish_preparation(struct wcom_operation *op);
+static struct wcom_operation s_prepare_reply = {.func = finish_preparation};
+
+// A single camera input can have one deferred request. The com task owns
+// the reservation. The camera worker reads the selected mode and publishes
+// the result via wcom_exec; no other code can reuse the job until it runs.
+static struct {
+    wcom_sensor_link_subscribe_done_t done;
+    int client_id;
+    uint32_t camera_channel;
+    uint32_t channels[SENDER_COUNT];
+    size_t count;
+    bool cancelled;
+    enum wcom_sensor_link_result result;
+} s_prepare;
+#endif
 static bool s_initialized;
 // Allocated, not static: on the XIAO an allocation this size goes to PSRAM,
 // leaving internal RAM to DMA and networking.
@@ -90,6 +108,46 @@ static struct sender *sender_for_channel(uint32_t channel_id)
     return &s_senders[channel_id == CAM_CHANNEL_MICROPHONE ? 1 : 0];
 }
 
+#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
+static enum wcom_sensor_link_result start_many(
+    int client_id, const uint32_t *channel_ids, size_t count, wcom_sensor_link_subscribe_done_t done);
+
+static bool preparation_holds(const struct sender *sender)
+{
+    if (s_prepare.done) {
+        for (size_t i = 0; i < s_prepare.count; ++i) {
+            if (sender_for_channel(s_prepare.channels[i]) == sender)
+                return true;
+        }
+    }
+    return false;
+}
+
+static void finish_preparation(struct wcom_operation *op)
+{
+    wcom_sensor_link_subscribe_done_t done = s_prepare.done;
+    int client_id = s_prepare.client_id;
+    enum wcom_sensor_link_result result =
+        s_prepare.cancelled ? WCOM_SENSOR_LINK_FAIL : s_prepare.result;
+    s_prepare.done = NULL;
+    if (result == WCOM_SENSOR_LINK_OK) {
+        result = start_many(client_id, s_prepare.channels, s_prepare.count, NULL);
+    }
+    done(client_id, result);
+}
+
+static void prepare_camera_mode(void)
+{
+    uint32_t channel = s_prepare.camera_channel;
+    esp_err_t err = cam_capture_select_mode(channel == CAM_CHANNEL_VGA);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "camera mode %" PRIu32 " unavailable: %s", channel, esp_err_to_name(err));
+    }
+    s_prepare.result = err == ESP_OK ? WCOM_SENSOR_LINK_OK : WCOM_SENSOR_LINK_FAIL;
+    wcom_exec(&s_prepare_reply);
+}
+#endif
+
 static void stream_end_cb(int client_id, uint32_t channel_id, enum wendy_sensor_result result)
 {
     if (channel_id < CAM_CHANNEL_COUNT) {
@@ -139,7 +197,16 @@ static void cam_loop_task(void *arg)
 {
     struct sender *sender = arg;
     for (;;) {
+#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
+        EventBits_t bits = xEventGroupWaitBits(sender->events, START_BIT | PREPARE_BIT,
+                                              pdTRUE, pdFALSE, portMAX_DELAY);
+        if (bits & PREPARE_BIT) {
+            prepare_camera_mode();
+            continue;
+        }
+#else
         xEventGroupWaitBits(sender->events, START_BIT, pdTRUE, pdFALSE, portMAX_DELAY);
+#endif
 
         taskENTER_CRITICAL(&s_lock);
         bool valid = sender->pending_valid;
@@ -367,7 +434,8 @@ static enum wcom_sensor_link_result check_available(struct sender *sender, int c
     return WCOM_SENSOR_LINK_BUSY;
 }
 
-enum wcom_sensor_link_result cam_loop_start_many(int client_id, const uint32_t *channel_ids, size_t count)
+static enum wcom_sensor_link_result start_many(
+    int client_id, const uint32_t *channel_ids, size_t count, wcom_sensor_link_subscribe_done_t done)
 {
     if (!s_initialized || !channel_ids || count == 0 || count > SENDER_COUNT) {
         return WCOM_SENSOR_LINK_FAIL;
@@ -381,11 +449,19 @@ enum wcom_sensor_link_result cam_loop_start_many(int client_id, const uint32_t *
     // Validate the complete request before reserving either channel.
 #if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
     uint32_t prepare_camera = CAM_CHANNEL_COUNT;
+#else
+    (void)done;
 #endif
     taskENTER_CRITICAL(&s_lock);
     for (size_t i = 0; i < count; ++i) {
         uint32_t channel_id = channel_ids[i];
         struct sender *sender = sender_for_channel(channel_id);
+#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
+        if (preparation_holds(sender)) {
+            taskEXIT_CRITICAL(&s_lock);
+            return WCOM_SENSOR_LINK_BUSY;
+        }
+#endif
         if (check_available(sender, client_id, channel_id) != WCOM_SENSOR_LINK_OK) {
             bool pending = sender->pending_valid;
             int owner_client = pending ? sender->pending_client_id : sender->active_client_id;
@@ -399,23 +475,24 @@ enum wcom_sensor_link_result cam_loop_start_many(int client_id, const uint32_t *
             return WCOM_SENSOR_LINK_BUSY;
         }
 #if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
-        if (channel_id != CAM_CHANNEL_MICROPHONE && !sender->pending_valid && !sender->active_valid) {
+        if (done && channel_id != CAM_CHANNEL_MICROPHONE && !sender->pending_valid && !sender->active_valid) {
             prepare_camera = channel_id;
         }
 #endif
     }
 #if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
     if (prepare_camera != CAM_CHANNEL_COUNT) {
-        // WendyCom serializes subscriptions and disconnects. The camera
-        // sender is idle, so prepare its mode before publishing any new
-        // reservation or acknowledging the request.
-        taskEXIT_CRITICAL(&s_lock);
-        esp_err_t err = cam_capture_select_mode(prepare_camera == CAM_CHANNEL_VGA);
-        if (err != ESP_OK) {
-            ESP_LOGW(TAG, "camera mode %" PRIu32 " unavailable: %s", prepare_camera, esp_err_to_name(err));
-            return WCOM_SENSOR_LINK_FAIL;
+        s_prepare.done = done;
+        s_prepare.client_id = client_id;
+        s_prepare.camera_channel = prepare_camera;
+        s_prepare.count = count;
+        s_prepare.cancelled = false;
+        for (size_t i = 0; i < count; ++i) {
+            s_prepare.channels[i] = channel_ids[i];
         }
-        taskENTER_CRITICAL(&s_lock);
+        taskEXIT_CRITICAL(&s_lock);
+        xEventGroupSetBits(sender_for_channel(prepare_camera)->events, PREPARE_BIT);
+        return WCOM_SENSOR_LINK_PENDING;
     }
 #endif
     bool start[SENDER_COUNT] = {0};
@@ -439,9 +516,15 @@ enum wcom_sensor_link_result cam_loop_start_many(int client_id, const uint32_t *
     return WCOM_SENSOR_LINK_OK;
 }
 
-enum wcom_sensor_link_result cam_loop_start(int client_id, uint32_t channel_id)
+enum wcom_sensor_link_result cam_loop_start_many(
+    int client_id, const uint32_t *channel_ids, size_t count, wcom_sensor_link_subscribe_done_t done)
 {
-    return cam_loop_start_many(client_id, &channel_id, 1);
+#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
+    if (!done) {
+        return WCOM_SENSOR_LINK_FAIL;
+    }
+#endif
+    return start_many(client_id, channel_ids, count, done);
 }
 
 void cam_loop_stop(int client_id, uint32_t channel_id)
@@ -449,6 +532,14 @@ void cam_loop_stop(int client_id, uint32_t channel_id)
     if (!s_initialized || channel_id >= CAM_CHANNEL_COUNT) {
         return;
     }
+#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
+    if (s_prepare.done && s_prepare.client_id == client_id) {
+        for (size_t i = 0; i < s_prepare.count; ++i) {
+            if (s_prepare.channels[i] == channel_id)
+                s_prepare.cancelled = true;
+        }
+    }
+#endif
     struct sender *sender = sender_for_channel(channel_id);
     bool stop_active = false;
     taskENTER_CRITICAL(&s_lock);
