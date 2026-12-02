@@ -556,12 +556,8 @@ rules:
       CONFIG_WENDY_HAL_RMT=n
       CONFIG_WENDY_BLE_EXPORT=n
 
-  # Native XIAO, Korvo-1 and Function-CoreBoard-1 builds always compile
-  # the peer. Other builds compile it when wendy_net is enabled.
-  - if: >-
-      wendy_net || (app_type == "native" &&
-      (board == "seeed_xiao" || board == "esp32s31_korvo_1" ||
-      board == "esp32s31_function_coreboard_1"))
+  # Native Wendy Net mesh support.
+  - if: wendy_net
     sdkconfig: |
       CONFIG_WENDY_NET_PEER=y
       CONFIG_LWIP_IPV6=y
@@ -572,8 +568,6 @@ rules:
       CONFIG_BT_NIMBLE_MSYS_1_BLOCK_SIZE=256
       CONFIG_MBEDTLS_SSL_VARIABLE_BUFFER_LENGTH=y
 
-  - if: wendy_net
-    sdkconfig: |
       # Separate bounded sets for Wendy management/mesh and guest advertising.
       CONFIG_BT_NIMBLE_EXT_ADV=y
       CONFIG_BT_NIMBLE_EXT_ADV_V2=y
@@ -750,8 +744,6 @@ rules:
   # board rule above sets them.
   - if: board == "seeed_xiao" && app_type == "native"
     sdkconfig: |
-      CONFIG_WENDY_NET_CONSTRAINED_PROFILE=n
-
       # Wi-Fi buffers: keep internal memory for sensor DMA.
       CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM=4
       CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=4
@@ -781,8 +773,6 @@ rules:
       CONFIG_SPIRAM=y
       CONFIG_SPIRAM_MODE_OCT=y
       CONFIG_SPIRAM_SPEED_200M=y
-
-      CONFIG_WENDY_NET_CONSTRAINED_PROFILE=n
 
       # Keep both HP cores available. PIE/SIMD executes on CPU1 only; native apps
       # should schedule DSP there. These CPU settings match the S31 SDK defaults.
