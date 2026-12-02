@@ -43,7 +43,16 @@ message SensorData {
   uint32 flags = 5;   // bit0 = keyframe, bit1 = last chunk in frame
   bytes payload = 6;
 }
-message Ping { uint64 ts_us = 1; }
+// A keep-alive, and the way one end relates the other's clock to its own.
+// SensorData.ts_us is on the source's clock, and arrival time alone is late by
+// however long the frame travelled. A ping and its reply bracket that time.
+message Ping {
+  uint64 ts_us = 1; // the sender's choice, usually its send time; a reply returns it
+  // Set only on a reply: the replier's clock, the one its ts_us in SensorData
+  // is on, in microseconds.
+  optional uint64 rx_us = 2; // when the ping arrived
+  optional uint64 tx_us = 3; // when the reply was sent
+}
 
 // Legacy standalone SensorLink envelope schema. Current WendyCom transports
 // SensorManifest and SensorData in its own negotiated messages/framing and does

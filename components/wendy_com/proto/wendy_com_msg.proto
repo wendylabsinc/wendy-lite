@@ -360,6 +360,13 @@ message WendyComResponse {
         WendyComNetStatus net_status = 8;
         WendyComNetTopologyPage net_topology = 9;
         WendyComBluetoothPowerStatus bluetooth_power = 10;
+        // 11 and 12 are taken by later releases (build_info, hosted_companion).
+        // Answer to a ping command, from a device that can say when the ping
+        // arrived and when its answer left: rx_us and tx_us, on the clock its
+        // SensorData.ts_us is on. ts_us is not used here; request_id pairs the
+        // answer with its command. A device that answers a ping without this
+        // is an older one.
+        wendy.lite.sensorlink.Ping ping = 13;
     }
 }
 

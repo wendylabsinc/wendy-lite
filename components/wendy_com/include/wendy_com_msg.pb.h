@@ -444,6 +444,13 @@ typedef struct _WendyComResponse {
         WendyComNetStatus net_status;
         WendyComNetTopologyPage net_topology;
         WendyComBluetoothPowerStatus bluetooth_power;
+        /* 11 and 12 are taken by later releases (build_info, hosted_companion).
+     Answer to a ping command, from a device that can say when the ping
+     arrived and when its answer left: rx_us and tx_us, on the clock its
+     SensorData.ts_us is on. ts_us is not used here; request_id pairs the
+     answer with its command. A device that answers a ping without this
+     is an older one. */
+        wendy_lite_sensorlink_Ping ping;
     } data;
 } WendyComResponse;
 
@@ -882,6 +889,7 @@ extern "C" {
 #define WendyComResponse_net_status_tag          8
 #define WendyComResponse_net_topology_tag        9
 #define WendyComResponse_bluetooth_power_tag     10
+#define WendyComResponse_ping_tag                13
 #define WendyComEvent_event_id_tag               1
 #define WendyComEvent_console_begin_tag          2
 #define WendyComEvent_console_data_tag           3
@@ -1273,7 +1281,8 @@ X(a, STATIC,   ONEOF,    MESSAGE,  (data,enrollment_challenge,data.enrollment_ch
 X(a, STATIC,   ONEOF,    MESSAGE,  (data,sync_time,data.sync_time),   7) \
 X(a, STATIC,   ONEOF,    MESSAGE,  (data,net_status,data.net_status),   8) \
 X(a, STATIC,   ONEOF,    MESSAGE,  (data,net_topology,data.net_topology),   9) \
-X(a, STATIC,   ONEOF,    MESSAGE,  (data,bluetooth_power,data.bluetooth_power),  10)
+X(a, STATIC,   ONEOF,    MESSAGE,  (data,bluetooth_power,data.bluetooth_power),  10) \
+X(a, STATIC,   ONEOF,    MESSAGE,  (data,ping,data.ping),  13)
 #define WendyComResponse_CALLBACK NULL
 #define WendyComResponse_DEFAULT NULL
 #define WendyComResponse_data_device_identity_MSGTYPE WendyComDeviceIdentity
@@ -1284,6 +1293,7 @@ X(a, STATIC,   ONEOF,    MESSAGE,  (data,bluetooth_power,data.bluetooth_power), 
 #define WendyComResponse_data_net_status_MSGTYPE WendyComNetStatus
 #define WendyComResponse_data_net_topology_MSGTYPE WendyComNetTopologyPage
 #define WendyComResponse_data_bluetooth_power_MSGTYPE WendyComBluetoothPowerStatus
+#define WendyComResponse_data_ping_MSGTYPE wendy_lite_sensorlink_Ping
 
 #define WendyComEvent_FIELDLIST(X, a) \
 X(a, STATIC,   SINGULAR, UINT32,   event_id,          1) \
