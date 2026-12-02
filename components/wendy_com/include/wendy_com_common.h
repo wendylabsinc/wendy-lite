@@ -80,6 +80,7 @@ struct wcom_sensor_descriptor {
         struct {
             wendy_lite_sensorlink_VideoFormat_Codec codec;
             uint32_t width, height, fps;
+            float nominal_horizontal_fov_deg;
         } video;
         struct {
             wendy_lite_sensorlink_AudioFormat_Codec codec;

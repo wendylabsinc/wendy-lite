@@ -25,6 +25,15 @@
 extern "C" {
 #endif
 
+#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
+struct cam_capture_profile {
+    uint32_t width, height;
+    float horizontal_fov;
+};
+// Valid after successful camera initialization.
+struct cam_capture_profile cam_capture_profile(void);
+#endif
+
 /* Initializes the board's camera driver and JPEG output. Returns ESP_OK if
  * the driver is already up, so every consumer module can call it. */
 esp_err_t cam_capture_init(void);
