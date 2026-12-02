@@ -6,6 +6,7 @@
 
 #include "esp_err.h"
 #include "wendy_com_common.h"
+#include "cam_capture.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -14,7 +15,16 @@ extern "C" {
 /* Starts the camera and audio senders. Capture drivers must be initialized first. */
 esp_err_t cam_loop_init(void);
 
-/* Reserves the channel's sender; each channel has its own.
+enum {
+    CAM_CHANNEL_PRIMARY = 0,
+    CAM_CHANNEL_MICROPHONE = 1,
+#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
+    CAM_CHANNEL_VGA = 2,
+#endif
+    CAM_CHANNEL_COUNT,
+};
+
+/* Reserves the physical sender shared by alternate camera channels.
  * Returns BUSY while another subscription owns it or it is stopping. */
 enum wcom_sensor_link_result cam_loop_start(int client_id, uint32_t channel_id);
 /* Atomically validates and reserves all requested channels. */

@@ -23,7 +23,7 @@ static const char *TAG = "cam_loop";
 #define START_BIT (1 << 2)
 #define CONTROL_DONE_BIT (1 << 3)
 
-// One sender per channel, so the camera and microphone stream independently.
+// One sender per physical input. Alternate video modes share the camera sender.
 #define SENDER_COUNT 2
 
 struct sender {
@@ -44,15 +44,15 @@ static bool s_initialized;
 // leaving internal RAM to DMA and networking.
 static int16_t *s_pcm;
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
-static struct wendy_sensor_link_stats s_stats[2];
+static struct wendy_sensor_link_stats s_stats[CAM_CHANNEL_COUNT];
 static struct {
     uint64_t started_us;
     size_t size;
-} s_inflight[2];
+} s_inflight[CAM_CHANNEL_COUNT];
 
 esp_err_t wendy_sensor_link_get_stats(uint32_t channel_id, struct wendy_sensor_link_stats *stats)
 {
-    if (channel_id >= 2 || !stats) {
+    if (channel_id >= CAM_CHANNEL_COUNT || !stats) {
         return ESP_ERR_INVALID_ARG;
     }
     taskENTER_CRITICAL(&s_lock);
@@ -87,12 +87,12 @@ static void record_completion(uint32_t channel_id, uint64_t elapsed)
 
 static struct sender *sender_for_channel(uint32_t channel_id)
 {
-    return &s_senders[channel_id];
+    return &s_senders[channel_id == CAM_CHANNEL_MICROPHONE ? 1 : 0];
 }
 
 static void stream_end_cb(int client_id, uint32_t channel_id, enum wendy_sensor_result result)
 {
-    if (channel_id < SENDER_COUNT) {
+    if (channel_id < CAM_CHANNEL_COUNT) {
         xEventGroupSetBits(sender_for_channel(channel_id)->events, CONTROL_DONE_BIT);
     }
 }
@@ -108,7 +108,7 @@ static void stream_end(struct sender *sender, int client_id, uint32_t channel_id
 
 static void frame_done_cb(int client_id, uint32_t channel_id, enum wendy_sensor_result result)
 {
-    if (channel_id < 2) {
+    if (channel_id < CAM_CHANNEL_COUNT) {
         uint64_t now = esp_timer_get_time();
         taskENTER_CRITICAL(&s_lock);
         if (result == WENDY_SENSOR_OK) {
@@ -160,27 +160,34 @@ static void cam_loop_task(void *arg)
         }
 
         ESP_LOGI(TAG, "starting stream for client %d channel %" PRIu32, client_id, channel_id);
-        if (channel_id == 1 && mic_start() != ESP_OK) {
+        if (channel_id == CAM_CHANNEL_MICROPHONE && mic_start() != ESP_OK) {
             ESP_LOGE(TAG, "microphone capture could not start");
             taskENTER_CRITICAL(&s_lock);
             sender->active_valid = false;
             taskEXIT_CRITICAL(&s_lock);
             continue;
         }
-#if CONFIG_WENDY_SENSOR_LINK_ESP32S31_KORVO_1 || CONFIG_WENDY_SENSOR_LINK_MOSAICO || CONFIG_WENDY_SENSOR_LINK_FIREBEETLE_P4
-        if (channel_id == 0 && cam_capture_start() != ESP_OK) {
-            ESP_LOGE(TAG, "camera capture could not start");
-            taskENTER_CRITICAL(&s_lock);
-            sender->active_valid = false;
-            taskEXIT_CRITICAL(&s_lock);
-            continue;
+#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3 || CONFIG_WENDY_SENSOR_LINK_ESP32S31_KORVO_1 || CONFIG_WENDY_SENSOR_LINK_MOSAICO || CONFIG_WENDY_SENSOR_LINK_FIREBEETLE_P4
+        if (channel_id != CAM_CHANNEL_MICROPHONE) {
+#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
+            esp_err_t err = cam_capture_select_mode(channel_id == CAM_CHANNEL_VGA);
+#else
+            esp_err_t err = cam_capture_start();
+#endif
+            if (err != ESP_OK) {
+                ESP_LOGE(TAG, "camera capture could not start: %d", err);
+                taskENTER_CRITICAL(&s_lock);
+                sender->active_valid = false;
+                taskEXIT_CRITICAL(&s_lock);
+                continue;
+            }
         }
 #endif
         enum wendy_sensor_result begun = wendy_sensor_stream_begin(client_id, channel_id);
         if (begun != WENDY_SENSOR_OK) {
             ESP_LOGW(TAG, "stream begin refused for client %d channel %" PRIu32 ": %d",
                      client_id, channel_id, begun);
-            if (channel_id == 1) {
+            if (channel_id == CAM_CHANNEL_MICROPHONE) {
                 mic_stop();
             }
 #if CONFIG_WENDY_SENSOR_LINK_ESP32S31_KORVO_1 || CONFIG_WENDY_SENSOR_LINK_MOSAICO || CONFIG_WENDY_SENSOR_LINK_FIREBEETLE_P4
@@ -211,7 +218,7 @@ static void cam_loop_task(void *arg)
                 xEventGroupClearBits(sender->events, FRAME_DONE_BIT);
                 audio_pending = false;
             }
-            if (channel_id == 1) {
+            if (channel_id == CAM_CHANNEL_MICROPHONE) {
                 size_t bytes_read = 0;
                 uint64_t capture_started = esp_timer_get_time();
                 esp_err_t err = mic_read(s_pcm, MIC_READ_SAMPLES, &bytes_read);
@@ -295,7 +302,7 @@ static void cam_loop_task(void *arg)
         if (audio_pending) {
             xEventGroupWaitBits(sender->events, FRAME_DONE_BIT, pdTRUE, pdFALSE, portMAX_DELAY);
         }
-        if (channel_id == 1) {
+        if (channel_id == CAM_CHANNEL_MICROPHONE) {
             mic_stop();
         }
 #if CONFIG_WENDY_SENSOR_LINK_ESP32S31_KORVO_1 || CONFIG_WENDY_SENSOR_LINK_MOSAICO || CONFIG_WENDY_SENSOR_LINK_FIREBEETLE_P4
@@ -370,7 +377,8 @@ enum wcom_sensor_link_result cam_loop_start_many(int client_id, const uint32_t *
         return WCOM_SENSOR_LINK_FAIL;
     }
     for (size_t i = 0; i < count; ++i) {
-        if (channel_ids[i] > 1 || (i && channel_ids[i] == channel_ids[0])) {
+        if (channel_ids[i] >= CAM_CHANNEL_COUNT ||
+            (i && sender_for_channel(channel_ids[i]) == sender_for_channel(channel_ids[0]))) {
             return WCOM_SENSOR_LINK_FAIL;
         }
     }
@@ -420,7 +428,7 @@ enum wcom_sensor_link_result cam_loop_start(int client_id, uint32_t channel_id)
 
 void cam_loop_stop(int client_id, uint32_t channel_id)
 {
-    if (!s_initialized || channel_id > 1) {
+    if (!s_initialized || channel_id >= CAM_CHANNEL_COUNT) {
         return;
     }
     struct sender *sender = sender_for_channel(channel_id);

@@ -50,6 +50,9 @@ foreach(board korvo xiao mosaico)
     endforeach()
 endforeach()
 target_compile_definitions(korvo_sender_test PRIVATE CONFIG_WENDY_SENSOR_LINK_ESP32S31_KORVO_1=1)
+target_compile_definitions(xiao_sender_test PRIVATE CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3=1)
+add_test(NAME sensor_link_xiao_modes COMMAND xiao_sender_test modes)
+set_tests_properties(sensor_link_xiao_modes PROPERTIES TIMEOUT 5)
 target_compile_definitions(mosaico_sender_test PRIVATE CONFIG_WENDY_SENSOR_LINK_MOSAICO=1)
 
 # Compile the actual P4 sender branch and validate camera-only manifest and

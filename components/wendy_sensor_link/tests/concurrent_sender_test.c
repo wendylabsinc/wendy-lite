@@ -11,6 +11,7 @@
 #include "freertos/event_groups.h"
 #include "freertos/task.h"
 #include "cam_capture.h"
+#include "cam_loop.h"
 #include "mic.h"
 #include "wendy_com_sensor.h"
 #include "wendy_sensor.h"
@@ -41,12 +42,15 @@ static unsigned events_created, events_deleted, tasks_created, tasks_deleted;
 static unsigned fail_task_number, camera_deinits, mic_deinits;
 static const uint8_t jpeg[] = {0xff, 0xd8, 0xff, 0xd9};
 static bool camera_held;
+#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
+static bool active_vga;
+#endif
 static struct {
     int client;
     bool open;
     unsigned starts, stops, frames;
     wendy_sensor_done_t done;
-} streams[2];
+} streams[CAM_CHANNEL_COUNT];
 
 void sensor_link_test_warning(const char *tag, const char *format, ...) {}
 const char *esp_err_to_name(esp_err_t error) { return "injected failure"; }
@@ -148,6 +152,21 @@ static esp_err_t capture_start(unsigned channel)
 #if CONFIG_WENDY_SENSOR_LINK_ESP32S31_KORVO_1 || CONFIG_WENDY_SENSOR_LINK_MOSAICO
 esp_err_t cam_capture_start(void) { return capture_start(0); }
 #endif
+#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
+void cam_capture_max_dimensions(uint32_t *width, uint32_t *height)
+{
+    *width = 2048;
+    *height = 1536;
+}
+esp_err_t cam_capture_select_mode(bool vga)
+{
+    pthread_mutex_lock(&state_lock);
+    assert(!camera_held);
+    active_vga = vga;
+    pthread_mutex_unlock(&state_lock);
+    return ESP_OK;
+}
+#endif
 esp_err_t mic_start(void) { return capture_start(1); }
 static void capture_stop(unsigned channel)
 {
@@ -204,7 +223,7 @@ void wcom_exec(struct wcom_operation *operation) { operation->func(operation); }
 enum wendy_sensor_result wendy_sensor_stream_begin(int client, uint32_t channel)
 {
     pthread_mutex_lock(&state_lock);
-    assert(channel < 2 && !streams[channel].open);
+    assert(channel < CAM_CHANNEL_COUNT && !streams[channel].open);
     streams[channel].open = true;
     streams[channel].client = client;
     pthread_mutex_unlock(&state_lock);
@@ -224,8 +243,11 @@ void wendy_sensor_stream_push(int client, uint32_t channel, const void *data,
 {
     pthread_mutex_lock(&state_lock);
     assert(streams[channel].open && !streams[channel].done && streams[channel].client == client);
-    if (!channel) assert(data == jpeg && size == sizeof(jpeg) && camera_held);
+    if (channel != CAM_CHANNEL_MICROPHONE) assert(data == jpeg && size == sizeof(jpeg) && camera_held);
     else assert(size == MIC_READ_SAMPLES * sizeof(int16_t) && timestamp == (uint64_t)esp_timer_get_time() - 20000);
+#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
+    if (channel != CAM_CHANNEL_MICROPHONE) assert(active_vga == (channel == CAM_CHANNEL_VGA));
+#endif
     streams[channel].done = done;
     ++streams[channel].frames;
     pthread_cond_broadcast(&state_changed);
@@ -253,7 +275,7 @@ static void wait_cancel(unsigned channel)
         assert(!pthread_cond_timedwait(&state_changed, &state_lock, &deadline));
     }
     assert(streams[channel].done);
-    assert((channel == 0 && !CAMERA_STARTS) || streams[channel].starts != streams[channel].stops);
+    assert((channel != CAM_CHANNEL_MICROPHONE && !CAMERA_STARTS) || streams[channel].starts != streams[channel].stops);
     pthread_mutex_unlock(&state_lock);
 }
 static void complete(unsigned channel)
@@ -276,8 +298,10 @@ static void concurrent(void)
     struct wcom_sensor_descriptor sensors[2];
     size_t count;
     assert(delegate->on_sensor_link_get_manifest(sensors, 2, &count) == WCOM_SENSOR_LINK_OK && count == 2);
-    assert(sensors[0].format.video.width == CAM_FRAME_WIDTH);
-    assert(sensors[0].format.video.height == CAM_FRAME_HEIGHT);
+    uint32_t width, height;
+    cam_capture_max_dimensions(&width, &height);
+    assert(sensors[0].format.video.width == width);
+    assert(sensors[0].format.video.height == height);
     assert(sensors[0].input_id == 0 && sensors[1].input_id == 1);
     assert(sensors[1].format.audio.channels == MIC_CHANNELS);
     uint32_t pair[] = {0, 1};
@@ -324,11 +348,55 @@ static void second_task_failure(void)
     assert(wendy_sensor_link_init() == ESP_OK);
     assert(delegate && tasks_created == 4 && events_created == 4);
 }
+#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
+static void modes(void)
+{
+    assert(wendy_sensor_link_init() == ESP_OK);
+    struct wcom_sensor_descriptor sensors[CAM_CHANNEL_COUNT];
+    size_t count;
+    assert(delegate->on_sensor_link_get_manifest(sensors, CAM_CHANNEL_COUNT, &count) == WCOM_SENSOR_LINK_OK);
+    assert(count == 3);
+    assert(sensors[0].channel_id == CAM_CHANNEL_PRIMARY && sensors[2].channel_id == CAM_CHANNEL_VGA);
+    assert(sensors[0].input_id == sensors[2].input_id && sensors[0].input_id != sensors[1].input_id);
+    assert(sensors[0].format.video.width == 2048 && sensors[0].format.video.height == 1536);
+    assert(sensors[2].format.video.width == 640 && sensors[2].format.video.height == 480);
+
+    uint32_t camera_modes[] = {CAM_CHANNEL_PRIMARY, CAM_CHANNEL_VGA};
+    assert(delegate->on_sensor_link_subscribe(7, camera_modes, 2) == WCOM_SENSOR_LINK_FAIL);
+    uint32_t pair[] = {CAM_CHANNEL_PRIMARY, CAM_CHANNEL_MICROPHONE};
+    assert(delegate->on_sensor_link_subscribe(7, pair, 2) == WCOM_SENSOR_LINK_OK);
+    wait_state(CAM_CHANNEL_PRIMARY, true);
+    wait_state(CAM_CHANNEL_MICROPHONE, true);
+    assert(subscribe(7, CAM_CHANNEL_VGA) == WCOM_SENSOR_LINK_BUSY);
+    assert(subscribe(8, CAM_CHANNEL_VGA) == WCOM_SENSOR_LINK_BUSY);
+
+    assert(delegate->on_sensor_link_unsubscribe(7, camera_modes, 1) == WCOM_SENSOR_LINK_OK);
+    wait_cancel(CAM_CHANNEL_PRIMARY);
+    assert(subscribe(7, CAM_CHANNEL_VGA) == WCOM_SENSOR_LINK_BUSY);
+    complete(CAM_CHANNEL_PRIMARY);
+    for (unsigned i = 0; i < 1000 && subscribe(7, CAM_CHANNEL_VGA) == WCOM_SENSOR_LINK_BUSY; ++i) usleep(1000);
+    wait_state(CAM_CHANNEL_VGA, true);
+
+    delegate->on_sensor_link_disconnected(7);
+    wait_cancel(CAM_CHANNEL_VGA);
+    wait_cancel(CAM_CHANNEL_MICROPHONE);
+    complete(CAM_CHANNEL_VGA);
+    complete(CAM_CHANNEL_MICROPHONE);
+    for (unsigned i = 0; i < 1000 && subscribe(8, CAM_CHANNEL_PRIMARY) == WCOM_SENSOR_LINK_BUSY; ++i) usleep(1000);
+    wait_state(CAM_CHANNEL_PRIMARY, true);
+    delegate->on_sensor_link_disconnected(8);
+    wait_cancel(CAM_CHANNEL_PRIMARY);
+    complete(CAM_CHANNEL_PRIMARY);
+}
+#endif
 int main(int argc, char **argv)
 {
     assert(argc == 2);
     if (!strcmp(argv[1], "concurrent")) concurrent();
     else if (!strcmp(argv[1], "second_task_failure")) second_task_failure();
+#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
+    else if (!strcmp(argv[1], "modes")) modes();
+#endif
     else assert(!"unknown scenario");
     puts(argv[1]);
     return 0;
