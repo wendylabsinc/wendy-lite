@@ -100,9 +100,10 @@ is no per-neighbour leaf configuration.
 
 ### ESP-NOW
 
-The C5 and C6 profiles can also use ESP-NOW v2. The FireBeetle P4 native
-profile uses its C6 companion with the Wendy ESP-Hosted bridge. Enable ESP-NOW
-and select the same 2.4 GHz channel on the participating devices:
+The XIAO ESP32-S3 native profile and the C5 and C6 profiles can use ESP-NOW
+v2. The FireBeetle P4 native profile uses its C6 companion with the Wendy
+ESP-Hosted bridge. Enable ESP-NOW and select the same 2.4 GHz channel on the
+participating devices:
 
 ```sh
 wendy --device wendy-lite:PORT device wendy-net configure \

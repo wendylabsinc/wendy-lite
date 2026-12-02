@@ -28,7 +28,8 @@
 #include <string.h>
 #include <unistd.h>
 
-#if CONFIG_WENDY_WIFI_ENABLED && (CONFIG_IDF_TARGET_ESP32C5 || CONFIG_IDF_TARGET_ESP32C6 || \
+#if CONFIG_WENDY_WIFI_ENABLED && (CONFIG_IDF_TARGET_ESP32S3 || CONFIG_IDF_TARGET_ESP32C5 || \
+                                 CONFIG_IDF_TARGET_ESP32C6 || \
                                  (CONFIG_IDF_TARGET_ESP32P4 && CONFIG_ESP_HOSTED_ENABLE_PEER_DATA_TRANSFER))
 #if CONFIG_IDF_TARGET_ESP32P4
 #include "esp_hosted_misc.h"
@@ -38,6 +39,10 @@
 #endif
 
 enum { IP_MTU = 1280, HEADER_SIZE = 5, QUEUE_DEPTH = 4, AD_SIZE = 40 };
+#if !CONFIG_IDF_TARGET_ESP32P4
+_Static_assert(IP_MTU + HEADER_SIZE <= ESP_NOW_MAX_DATA_LEN_V2,
+               "ESP-NOW v2 must carry a complete IPv6 frame");
+#endif
 /* Larger data queues live in PSRAM. Keep the constrained profile's small
  * actor-driven queues, including its original internal memory requirement. */
 enum { WORKER_QUEUE_DEPTH = 24, WORKER_RX_BUDGET = 8, SEND_TIMEOUT_MS = 2000 };
