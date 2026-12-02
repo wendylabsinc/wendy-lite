@@ -1,0 +1,5 @@
+dependencies:
+  wendy_com:
+    override_path: "../wendy_com"
+  wendy_server:
+    override_path: "../wendy_server"
