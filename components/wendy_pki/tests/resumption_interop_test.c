@@ -155,6 +155,11 @@ int main(int argc, char **argv)
         assert(!pki_tls_net_begin(&stream, server, argv[5], argv[6], &owned,
                                   (struct wendy_conf_span){roots, root_size}, application, &c));
         assert(!!c->resumption == ble);
+        if (!strncmp(argv[8], "pair-", 5)) {
+            /* Require the hybrid group for native-pair full and resumed exchanges. */
+            static const uint16_t hybrid_groups[] = { MBEDTLS_SSL_IANA_TLS_GROUP_X25519MLKEM768, 0 };
+            mbedtls_ssl_conf_groups(&c->config, hybrid_groups);
+        }
         int result = 1;
         int64_t deadline = esp_timer_get_time() + INT64_C(10000000);
         while (result && esp_timer_get_time() < deadline) {
