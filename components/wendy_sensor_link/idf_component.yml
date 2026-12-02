@@ -1,7 +1,8 @@
 dependencies:
-  # ESP-IDF omits the XIAO symbol when WASM app support is on. Short-circuit
-  # those profiles before reading the symbol. Keep the parentheses: the
-  # component manager reads only the first two terms of "A && B && C".
+  # ESP-IDF omits the XIAO and FireBeetle symbols when WASM app support is on.
+  # Short-circuit those profiles before reading the symbol. Keep the
+  # parentheses: the component manager reads only the first two terms of
+  # "A && B && C".
   espressif/esp32-camera:
     version: "^2.0.0"
     rules:
@@ -10,7 +11,7 @@ dependencies:
     version: "2.6.0"
     matches:
       - if: "target == esp32s31 && ($CONFIG{WENDY_SENSOR_LINK_ESP32S31_KORVO_1} == True || $CONFIG{WENDY_SENSOR_LINK_MOSAICO} == True)"
-      - if: "target == esp32p4 && $CONFIG{WENDY_SENSOR_LINK_FIREBEETLE_P4} == True"
+      - if: "target == esp32p4 && ($CONFIG{WENDY_CORE_WASM_APP_SUPPORT} == False && $CONFIG{WENDY_SENSOR_LINK_FIREBEETLE_P4} == True)"
   espressif/esp_codec_dev:
     version: "2.0.0-beta4"
     rules:
