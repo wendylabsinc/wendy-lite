@@ -205,7 +205,8 @@ static void check_device_commands(struct wire *wire, int id, uint8_t channel)
 {
     unsigned initial_management = management_calls, initial_sensors = sensor_calls;
     for (pb_size_t tag = WendyComCommand_ping_tag; tag <= WendyComCommand_enrollment_reset_tag; tag++) {
-        bool allowed = tag == WendyComCommand_sensor_link_get_manifest_tag ||
+        bool allowed = tag == WendyComCommand_ping_tag ||
+                       tag == WendyComCommand_sensor_link_get_manifest_tag ||
                        tag == WendyComCommand_sensor_link_subscribe_tag ||
                        tag == WendyComCommand_sensor_link_unsubscribe_tag;
         assert(command(wire, id, channel, tag) == (allowed ? WendyComResult_WENDY_COM_RESULT_OK
@@ -261,6 +262,7 @@ int main(void)
     check_device_commands(&wire, device, 0);
     channel_state(&wire, device, 7, true);
     check_device_commands(&wire, device, 7);
+    check_ping_reply(&wire, device, 7);
     int old_client = sensor_client;
     assert(wcom_get_link_id(old_client) == device && wcom_get_channel(old_client) == 7);
     channel_state(&wire, device, 7, false);

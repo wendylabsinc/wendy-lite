@@ -402,11 +402,13 @@ static void _process_command(struct _agent_link *link, const WendyComCommand *cm
 
     ESP_LOGI(TAG, "link %d received cmd id %d", link->link_id, cmd->request_id);
 
-    /* Device peers can only consume SensorLink. Keep an explicit allowlist so
-     * new management commands remain forbidden without policy changes. */
+    /* Device peers can only consume SensorLink, and ping to place its frames'
+     * ts_us on their own clock. Keep an explicit allowlist so new management
+     * commands remain forbidden without policy changes. */
     if (link->permission != WCOM_LINK_PERMISSION_FULL &&
         !(link->permission == WCOM_LINK_PERMISSION_SENSOR_ONLY &&
-          (cmd->which_params == WendyComCommand_sensor_link_get_manifest_tag ||
+          (cmd->which_params == WendyComCommand_ping_tag ||
+           cmd->which_params == WendyComCommand_sensor_link_get_manifest_tag ||
            cmd->which_params == WendyComCommand_sensor_link_subscribe_tag ||
            cmd->which_params == WendyComCommand_sensor_link_unsubscribe_tag))) {
         resp->result = WendyComResult_WENDY_COM_RESULT_BAD_STATE;
