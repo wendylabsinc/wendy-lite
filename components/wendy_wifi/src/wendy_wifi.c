@@ -653,7 +653,7 @@ void wendy_wifi_deinit(void)
 
 /* The S3 station shares the radio and TX path with ESP-NOW. Preserve the
  * station policy across the lifetime of the associated ESP-NOW carrier. */
-static void espnow_hold_station_awake(void)
+static void espnow_hold_station_awake_locked(void)
 {
 #if CONFIG_IDF_TARGET_ESP32S3
     if (s_espnow_holds_power_save)
@@ -683,7 +683,7 @@ esp_err_t wendy_wifi_espnow_channel(unsigned channel)
     if (result == ESP_OK) {
         result = ap.primary == channel ? ESP_OK : ESP_ERR_WIFI_NOT_CONNECT;
         if (result == ESP_OK)
-            espnow_hold_station_awake();
+            espnow_hold_station_awake_locked();
     } else if (s_connect_requested && !s_reconnect_pending) {
         /* A connection attempt can scan channels. During retry backoff the
          * station is idle and ESP-NOW can select its configured channel. */
@@ -712,7 +712,7 @@ enum wendy_wifi_espnow_state wendy_wifi_espnow_state(unsigned channel)
     wifi_ap_record_t ap;
     if (s_station_started && esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
         if (ap.primary == channel) {
-            espnow_hold_station_awake();
+            espnow_hold_station_awake_locked();
             state = WENDY_WIFI_ESPNOW_READY;
         }
     } else if (s_station_started && s_connect_requested && !s_reconnect_pending) {

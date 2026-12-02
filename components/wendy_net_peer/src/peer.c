@@ -2880,6 +2880,9 @@ static void router_run(struct peer_state *root)
                     maximum = root->listener;
             }
             int64_t deadline = esp_timer_get_time() + INT64_C(1000000);
+            int64_t radio_deadline = wn_espnow_tx_deadline();
+            if (radio_deadline < deadline)
+                deadline = radio_deadline;
             int64_t announcement_deadline = wnrs_node_deadline(root->router_node);
             if (announcement_deadline < deadline)
                 deadline = announcement_deadline;

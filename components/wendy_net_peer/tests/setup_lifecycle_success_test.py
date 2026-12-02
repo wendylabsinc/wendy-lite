@@ -52,12 +52,15 @@ void wendy_net_peer_issuer_snapshot(struct wendy_pki_net_issuers *snapshot) {
  memset(snapshot, 0, sizeof *snapshot);
 }
 static int64_t clock_us = 100;
-static bool allocation_ok = true, candidate_ok = true, connect_ready, worker_accept;
+static bool allocation_ok = true, large_allocation_ok = true, candidate_ok = true, connect_ready, worker_accept;
 static unsigned io_calls, connection_checks, submissions, closes;
 static int reserve_candidate(struct peer_state *s, const struct wn_candidate *c) {
  (void)s; (void)c; return candidate_ok ? 0 : -1;
 }
-static void *wendy_net_calloc(size_t n, size_t size) { return allocation_ok ? calloc(n,size) : NULL; }
+static void *wendy_net_calloc(size_t n, size_t size) {
+ if (!allocation_ok || (!large_allocation_ok && size > sizeof(struct wna_channel))) return NULL;
+ return calloc(n, size);
+}
 enum { WENDY_NET_MEMORY_INTERNAL, WENDY_NET_MEMORY_EXTERNAL };
 static struct { int placement; } test_scope;
 #define wendy_net_memory_scope_current() test_scope
@@ -86,7 +89,7 @@ static bool wendy_pki_work_submit(void (*work)(void *), void *p) {
 '''
 main = r'''
 static void reset(void) {
- allocation_ok = candidate_ok = true;
+ allocation_ok = large_allocation_ok = candidate_ok = true;
  connect_ready = worker_accept = false;
  io_calls = connection_checks = submissions = 0;
  clock_us = 100;
@@ -108,8 +111,16 @@ int main(int argc, char **argv) {
  free(channel);
  candidate.medium = WN_LAN;
  channel = allocate_carrier_channel(&candidate);
+#if CONFIG_IDF_TARGET_ESP32S3
+ assert(channel && wna_buffer_space(&channel->input) == 6 * 1024 &&
+        wna_buffer_space(&channel->output) == 6 * 1024);
+ free(channel);
+ large_allocation_ok = false;
+ channel = allocate_carrier_channel(&candidate);
+#endif
  assert(channel && wna_buffer_space(&channel->output) == WNA_IO_BYTES);
  free(channel);
+ large_allocation_ok = true;
  test_scope.placement = WENDY_NET_MEMORY_INTERNAL;
  if (!strcmp(argv[1], "peer_pin")) {
   candidate.medium = WN_BLE;
@@ -164,15 +175,17 @@ int main(int argc, char **argv) {
 with tempfile.TemporaryDirectory() as tmp:
     p = Path(tmp)
     (p / 'test.c').write_text(head + function('advance_setup') + function('allocate_carrier_channel') + function('begin_setup') + main)
-    subprocess.run([os.environ.get('CC', 'cc'), '-std=c11', '-Wall', '-Wextra', '-Werror',
-                    '-fsanitize=address,undefined', '-I' + str(root / 'include'),
-                    str(p / 'test.c'), str(root / 'src/actor.c'), '-o', str(p / 'test')], check=True)
     failures = []
-    for case in ('peer_pin', 'allocation', 'admission', 'deadline', 'cancel', 'loan', 'ready'):
-        result = subprocess.run([str(p / 'test'), case])
-        print(case + ': ' + ('PASS' if result.returncode == 0 else 'FAIL'), flush=True)
-        if result.returncode:
-            failures.append(case)
+    for target in ('generic', 's3'):
+        subprocess.run([os.environ.get('CC', 'cc'), '-std=c11', '-Wall', '-Wextra', '-Werror',
+                        '-DCONFIG_IDF_TARGET_ESP32S3=' + ('1' if target == 's3' else '0'),
+                        '-fsanitize=address,undefined', '-I' + str(root / 'include'),
+                        str(p / 'test.c'), str(root / 'src/actor.c'), '-o', str(p / 'test')], check=True)
+        for case in ('peer_pin', 'allocation', 'admission', 'deadline', 'cancel', 'loan', 'ready'):
+            result = subprocess.run([str(p / 'test'), case])
+            print(f'{target} {case}: ' + ('PASS' if result.returncode == 0 else 'FAIL'), flush=True)
+            if result.returncode:
+                failures.append((target, case))
     if failures:
         raise SystemExit(1)
 print('Production setup rejects failed admission/allocation and expired/cancelled connects; loans drain before disposal')

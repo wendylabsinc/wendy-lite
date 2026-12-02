@@ -25,7 +25,8 @@ static bool replay_stale_control, deinit_on_control_wait, replace_on_control_wai
 static TickType_t test_ticks;
 static TickType_t stale_ack_elapsed, last_control_wait_ticks;
 static unsigned driver_starts, station_start_events, credential_saves;
-static unsigned power_save_disables;
+static unsigned power_save_disables, power_save_writes;
+static wifi_ps_type_t power_save_mode;
 static const char *access_point_ssid, *conf_ssid, *conf_password;
 static bool cancel_retry_with_ip, cancel_retry_with_deinit;
 static unsigned connect_calls, connect_failures, reconnect_waits, restore_after_waits;
@@ -247,10 +248,19 @@ esp_err_t esp_wifi_stop(void)
     driver_started = driver_event_pending = false;
     return ESP_OK;
 }
-esp_err_t esp_wifi_set_ps(int mode)
+esp_err_t esp_wifi_set_ps(wifi_ps_type_t mode)
 {
-    assert(driver_started && mode == WIFI_PS_NONE);
-    power_save_disables++;
+    assert(driver_started);
+    power_save_writes++;
+    power_save_disables += mode == WIFI_PS_NONE;
+    power_save_mode = mode;
+    return ESP_OK;
+}
+
+esp_err_t esp_wifi_get_ps(wifi_ps_type_t *mode)
+{
+    assert(driver_started);
+    *mode = power_save_mode;
     return ESP_OK;
 }
 esp_err_t esp_wifi_sta_get_ap_info(wifi_ap_record_t *ap)
@@ -359,7 +369,8 @@ static void reset_test(void)
     test_ticks = 0;
     stale_ack_elapsed = last_control_wait_ticks = 0;
     driver_starts = station_start_events = credential_saves = 0;
-    power_save_disables = 0;
+    power_save_disables = power_save_writes = 0;
+    power_save_mode = WIFI_PS_MIN_MODEM;
     access_point_ssid = NULL;
     conf_ssid = conf_password = "";
     cancel_retry_with_ip = cancel_retry_with_deinit = false;
@@ -501,6 +512,37 @@ static void test_espnow_during_reconnect_backoff(void)
     wendy_wifi_espnow_release();
     assert(driver_started && driver_connected);
 }
+
+#if CONFIG_IDF_TARGET_ESP32S3
+static void test_espnow_restores_station_power_save(void)
+{
+    reset_test();
+    assert(wifi_infra_init() == ESP_OK);
+    s_station_started = driver_started = driver_connected = true;
+    s_connect_requested = true;
+    access_point_channel = 11;
+    power_save_mode = WIFI_PS_MAX_MODEM;
+
+    assert(wendy_wifi_espnow_channel(6) == ESP_ERR_WIFI_NOT_CONNECT);
+    assert(power_save_writes == 0);
+    assert(wendy_wifi_espnow_channel(11) == ESP_OK);
+    assert(power_save_writes == 1 && power_save_mode == WIFI_PS_NONE);
+    assert(wendy_wifi_espnow_state(11) == WENDY_WIFI_ESPNOW_READY);
+    assert(power_save_writes == 1);
+
+    wendy_wifi_espnow_release();
+    assert(power_save_writes == 2 && power_save_mode == WIFI_PS_MAX_MODEM);
+    assert(driver_started && driver_connected);
+    wendy_wifi_espnow_release();
+    assert(power_save_writes == 2);
+
+    power_save_mode = WIFI_PS_MIN_MODEM;
+    assert(wendy_wifi_espnow_state(11) == WENDY_WIFI_ESPNOW_READY);
+    assert(power_save_writes == 3 && power_save_mode == WIFI_PS_NONE);
+    wendy_wifi_espnow_release();
+    assert(power_save_writes == 4 && power_save_mode == WIFI_PS_MIN_MODEM);
+}
+#endif
 
 static void test_lost_access_point_does_not_restart_services(void)
 {
@@ -777,6 +819,9 @@ int main(void)
     test_unconfigured_and_worker_failure();
     test_access_point_returns_after_outage();
     test_espnow_during_reconnect_backoff();
+#if CONFIG_IDF_TARGET_ESP32S3
+    test_espnow_restores_station_power_save();
+#endif
     test_lost_access_point_does_not_restart_services();
     test_refused_connect_request_retries();
     test_credential_fallback_connects_on_started_station();
