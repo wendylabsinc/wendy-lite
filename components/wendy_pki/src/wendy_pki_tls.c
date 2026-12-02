@@ -745,8 +745,9 @@ static bool mesh_certificate_expired(const wendy_pki_connection *c)
 static int certificate_policy(void *context, mbedtls_x509_crt *cert, int depth,
                               uint32_t *flags)
 {
-    (void)depth;
     wendy_pki_connection *c = context;
+    if (c->stream.ble_carrier && c->mesh_tenant[0] && depth == 1)
+        c->peer_lite_issuer = pki_classical_lite_issuer(cert, c->mesh_tenant);
     bool anchor = false;
     for (const mbedtls_x509_crt *root = &c->roots; root; root = root->next) {
         if (root->raw.len == cert->raw.len &&
@@ -1091,7 +1092,7 @@ static int parse_owned_roots(wendy_pki_connection *c, struct wendy_conf_span *ro
  * every connection. No NVS descriptor is treated as verification evidence. */
 static pthread_mutex_t own_path_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct {
-    bool valid, mesh_policy;
+    bool valid, mesh_policy, classical_lite;
     uint8_t hash[32];
     time_t verified_at, not_before, expires;
     unsigned presented_count;
@@ -1157,7 +1158,8 @@ done:
     return result;
 }
 static bool own_path_reuse(const uint8_t hash[32], time_t now, bool mesh_policy, bool uncertain,
-                            time_t *not_before, time_t *expires, unsigned *count)
+                            time_t *not_before, time_t *expires, unsigned *count,
+                            bool *classical_lite)
 {
     pthread_mutex_lock(&own_path_lock);
     bool hit = own_path_cache.valid && mesh_policy == own_path_cache.mesh_policy &&
@@ -1168,17 +1170,19 @@ static bool own_path_reuse(const uint8_t hash[32], time_t now, bool mesh_policy,
         *not_before = own_path_cache.not_before;
         *expires = own_path_cache.expires;
         *count = own_path_cache.presented_count;
+        *classical_lite = own_path_cache.classical_lite;
     }
     pthread_mutex_unlock(&own_path_lock);
     return hit;
 }
 static void own_path_remember(const uint8_t hash[32], time_t now, time_t not_before,
-                               time_t expires, unsigned count, bool mesh_policy)
+                               time_t expires, unsigned count, bool mesh_policy, bool classical_lite)
 {
     pthread_mutex_lock(&own_path_lock);
     memcpy(own_path_cache.hash, hash, 32);
     own_path_cache.verified_at = now;
     own_path_cache.mesh_policy = mesh_policy;
+    own_path_cache.classical_lite = classical_lite;
     own_path_cache.not_before = not_before;
     own_path_cache.expires = expires;
     own_path_cache.presented_count = count;
@@ -1289,7 +1293,8 @@ static int configure_direct(wendy_pki_connection *c, int server, const uint8_t *
             reused = own_path_reuse(local_path_hash, verify_at, c->mesh_certificate_policy,
                                     c->mesh_certificate_policy && boot_uncertain &&
                                     wendy_pki_certificate_generation_uncertain(certificate_generation),
-                                    &c->device_not_before, &c->device_expires, &cached_count);
+                                    &c->device_not_before, &c->device_expires, &cached_count,
+                                    &c->local_classical_lite);
         } else {
             pki_owned_free(c->presented_chain);
             c->presented_chain = NULL;
@@ -1476,7 +1481,8 @@ static int configure_direct(wendy_pki_connection *c, int server, const uint8_t *
         pki_verify_parsed_identity_policy(&c->certificate, &c->key, roots.data, roots.size, &c->roots,
                                   principal, verify_at,
                                   c->mesh_certificate_policy ? &c->certificate_time : NULL,
-                                  &c->device_not_before, &c->device_expires)))
+                                  &c->device_not_before, &c->device_expires,
+                                  &c->local_classical_lite)))
         return configure_failed("local identity path", MBEDTLS_ERR_X509_CERT_VERIFY_FAILED);
     /* No issuer is discarded until the entire exact local path, principal,
      * private key and pinned roots have passed independent verification. */
@@ -1488,7 +1494,7 @@ static int configure_direct(wendy_pki_connection *c, int server, const uint8_t *
         if (!reused)
             own_path_remember(local_path_hash, verify_at, c->device_not_before, c->device_expires,
                               c->presented_chain ? c->presented_chain->count : 1,
-                              c->mesh_certificate_policy);
+                              c->mesh_certificate_policy, c->local_classical_lite);
         ESP_LOGI("wendy_pki", "local certificate path: %s",
                  reused ? "reused" : "verified and cached");
     }
@@ -1753,8 +1759,15 @@ static int finish_mesh(wendy_pki_connection *c, const char *tenant, const char *
         if (pki_limit_session(c, now, esp_timer_get_time()))
             goto fail;
         c->peer_role = role;
+        c->peer_classical_lite = c->peer_lite_issuer && role == WENDY_PEER_ROLE_DEVICE &&
+                                 pki_classical_lite_leaf(peer, tenant);
     }
 authenticated:
+    if (!pki_ble_key_exchange_allowed(c, c->peer_classical_lite)) {
+        ESP_LOGW("wendy_pki", "BLE key exchange 0x%04x refused by certificate policy",
+                 (unsigned)c->ssl.MBEDTLS_PRIVATE(wendy_tls13_group));
+        goto fail;
+    }
     {
         if (protocol && !strcmp(protocol, "wendy-app-mesh-tls/1")) {
             release_verified_paths(c);

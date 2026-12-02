@@ -400,12 +400,17 @@ static int cert_time(const mbedtls_x509_time *t, time_t *out)
         t->year,t->mon,t->day,t->hour,t->min,t->sec) != 15) return -1;
     return utc_time((der){(uint8_t *)text, NULL, 15, 0, 24}, out);
 }
+struct lite_certificate_path {
+    const char *tenant;
+    bool issuer;
+};
 struct verification_time {
     time_t now;
     const mbedtls_x509_crt *anchors;
     time_t not_before, issuer_not_before, expires;
     bool mesh_policy;
     const struct wendy_pki_certificate_time *policy;
+    struct lite_certificate_path *lite;
 };
 static bool valid_at(const mbedtls_x509_crt *cert, time_t now)
 {
@@ -438,6 +443,27 @@ bool pki_lite_device_ca(const mbedtls_x509_crt *crt, const char *tenant)
     return crt->MBEDTLS_PRIVATE(ca_istrue) && lite_device_name(&crt->subject, tenant);
 }
 
+static bool p256_certificate_key(const mbedtls_x509_crt *crt)
+{
+    der raw = {crt->pk_raw.p, crt->pk_raw.p, crt->pk_raw.len, crt->pk_raw.len, 0};
+    der spki;
+    return raw.p && !take(&raw, 0x30, &spki) && !raw.n && ec_public_key(spki, false);
+}
+
+bool pki_classical_lite_issuer(const mbedtls_x509_crt *crt, const char *tenant)
+{
+    return pki_lite_device_ca(crt, tenant) &&
+           crt->MBEDTLS_PRIVATE(max_pathlen) == 1 && p256_certificate_key(crt);
+}
+
+bool pki_classical_lite_leaf(const mbedtls_x509_crt *crt, const char *tenant)
+{
+    return !crt->MBEDTLS_PRIVATE(ca_istrue) &&
+           crt->MBEDTLS_PRIVATE(sig_pk) == MBEDTLS_PK_SIGALG_ECDSA &&
+           crt->MBEDTLS_PRIVATE(sig_md) == MBEDTLS_MD_SHA256 &&
+           p256_certificate_key(crt) && lite_device_name(&crt->issuer, tenant);
+}
+
 bool pki_lite_issuer_path(const mbedtls_x509_crt *chain, const char *tenant)
 {
     if (!chain || !pki_lite_device_ca(chain, tenant))
@@ -465,8 +491,9 @@ uint32_t pki_parsed_date_flags(const mbedtls_x509_crt *cert, time_t now)
 }
 static int verify_at(void *context, mbedtls_x509_crt *cert, int depth, uint32_t *flags)
 {
-    (void)depth;
     struct verification_time *verification = context;
+    if (verification->lite && depth == 1)
+        verification->lite->issuer = pki_classical_lite_issuer(cert, verification->lite->tenant);
     time_t now = verification->now, start, end;
     bool anchor = false;
     for (const mbedtls_x509_crt *a = verification->anchors; a; a = a->next)
@@ -495,7 +522,7 @@ static int verify_at(void *context, mbedtls_x509_crt *cert, int depth, uint32_t 
 }
 static int verify_chain_parsed(mbedtls_x509_crt *leaf, mbedtls_x509_crt **certs, int count,
     mbedtls_x509_crt *anchors, time_t now, const struct wendy_pki_certificate_time *policy,
-    time_t *not_before, time_t *issuer_not_before, time_t *expires)
+    time_t *not_before, time_t *issuer_not_before, time_t *expires, struct lite_certificate_path *lite)
 {
     if (!leaf || count < 1 || count > 8)
         return -1;
@@ -543,7 +570,7 @@ static int verify_chain_parsed(mbedtls_x509_crt *leaf, mbedtls_x509_crt **certs,
         path[i]->next = i + 1 < path_count ? path[i + 1] : NULL;
     }
     struct verification_time verification = {.now = now, .anchors = valid[0],
-        .policy = policy, .mesh_policy = policy != NULL};
+        .policy = policy, .mesh_policy = policy != NULL, .lite = lite};
     uint32_t flags = 0;
     int verified =
         mbedtls_x509_crt_verify_with_profile(leaf, valid[0], NULL, wendy_pki_certificate_profile(),
@@ -567,7 +594,7 @@ static int verify_chain_parsed(mbedtls_x509_crt *leaf, mbedtls_x509_crt **certs,
 static int verify_chain(mbedtls_x509_crt *leaf, mbedtls_x509_crt **certs, int count,
     const uint8_t *roots, size_t size, time_t now,
     const struct wendy_pki_certificate_time *policy, time_t *not_before,
-    time_t *issuer_not_before, time_t *expires)
+    time_t *issuer_not_before, time_t *expires, struct lite_certificate_path *lite)
 {
     if (!roots || !size || size > WENDY_CONF_MAX_DEVICE_TRUST_BUNDLE)
         return -1;
@@ -577,7 +604,7 @@ static int verify_chain(mbedtls_x509_crt *leaf, mbedtls_x509_crt **certs, int co
     mbedtls_x509_crt_init(&anchors);
     int parsed = pki_parse_certificate_bundle(&anchors, roots, size, true);
     int result = parsed == MBEDTLS_ERR_X509_ALLOC_FAILED ? WENDY_PKI_VERIFY_RETRY : parsed ? -1 :
-        verify_chain_parsed(leaf, certs, count, &anchors, now, policy, not_before, issuer_not_before, expires);
+        verify_chain_parsed(leaf, certs, count, &anchors, now, policy, not_before, issuer_not_before, expires, lite);
     mbedtls_x509_crt_free(&anchors);
     return result;
 }
@@ -746,7 +773,7 @@ static bool est_path_valid(struct est_path *path, unsigned count)
         mbedtls_x509_crt anchor = *root;
         anchor.next = NULL;
         if (!verify_chain_parsed(path->parts[0], path->parts, (int)count, &anchor,
-                                 path->now, NULL, NULL, NULL, NULL))
+                                 path->now, NULL, NULL, NULL, NULL, NULL))
             return true;
     }
     if (count == WENDY_CERT_BUNDLE_MAX_CERTS)
@@ -1014,7 +1041,7 @@ static int verify_time_direct(const uint8_t *input, size_t size, const uint8_t n
     if (tst.n && tst.p[0] == 0xa0)
         REQUIRE(!take(&tst, 0xa0, &tmp));
     REQUIRE(!tst.n);
-    REQUIRE(!verify_chain(certs[signer_index], certs, count, roots, roots_size, when, NULL, NULL, NULL, NULL));
+    REQUIRE(!verify_chain(certs[signer_index], certs, count, roots, roots_size, when, NULL, NULL, NULL, NULL, NULL));
     *verified_time = when;
     result = 0;
 done:
@@ -1060,7 +1087,7 @@ int pki_key_encoding(const uint8_t *key, size_t key_size)
 int pki_verify_parsed_identity_policy(mbedtls_x509_crt *chain, mbedtls_pk_context *key,
                                const uint8_t *roots, size_t roots_size, mbedtls_x509_crt *anchors,
                                const char *principal, time_t now, const struct wendy_pki_certificate_time *policy,
-                               time_t *not_before, time_t *expires)
+                               time_t *not_before, time_t *expires, bool *classical_lite)
 {
     if (!chain || !key || !roots || !roots_size || !principal || !expires)
         return -1;
@@ -1076,9 +1103,14 @@ int pki_verify_parsed_identity_policy(mbedtls_x509_crt *chain, mbedtls_pk_contex
             return -1;
         certs[count++] = c;
     }
+    static const char prefix[] = "spiffe://wendy.sh/tenant/";
+    const char *tenant = !strncmp(principal, prefix, sizeof prefix - 1)
+                             ? principal + sizeof prefix - 1 : NULL;
+    struct lite_certificate_path lite = {.tenant = tenant};
+    bool lite_leaf = classical_lite && tenant && pki_classical_lite_leaf(chain, tenant);
     int verified = anchors
-                       ? verify_chain_parsed(chain, certs, count, anchors, now, policy, not_before, NULL, &chain_expires)
-                       : verify_chain(chain, certs, count, roots, roots_size, now, policy, not_before, NULL, &chain_expires);
+                       ? verify_chain_parsed(chain, certs, count, anchors, now, policy, not_before, NULL, &chain_expires, lite_leaf ? &lite : NULL)
+                       : verify_chain(chain, certs, count, roots, roots_size, now, policy, not_before, NULL, &chain_expires, lite_leaf ? &lite : NULL);
     if (verified)
         return verified;
     if (!count || chain->MBEDTLS_PRIVATE(ca_istrue) ||
@@ -1089,6 +1121,8 @@ int pki_verify_parsed_identity_policy(mbedtls_x509_crt *chain, mbedtls_pk_contex
         return -1;
     if (chain_expires < *expires)
         *expires = chain_expires;
+    if (classical_lite)
+        *classical_lite = lite_leaf && lite.issuer;
     return 0;
 }
 int pki_verify_parsed_identity(mbedtls_x509_crt *chain, mbedtls_pk_context *key,
@@ -1096,7 +1130,7 @@ int pki_verify_parsed_identity(mbedtls_x509_crt *chain, mbedtls_pk_context *key,
     const char *principal, time_t now, time_t *expires)
 {
     return pki_verify_parsed_identity_policy(chain, key, roots, roots_size, anchors,
-                                             principal, now, NULL, NULL, expires);
+                                             principal, now, NULL, NULL, expires, NULL);
 }
 static int verify_identity_direct(const uint8_t *pem, size_t size, const uint8_t *roots,
                                   size_t roots_size, const uint8_t *key, size_t key_size,
@@ -1166,8 +1200,8 @@ static int mesh_chain(const uint8_t *const *data, const size_t *sizes, size_t co
     }
     mbedtls_x509_crt* leaf = certs[0];
     int verified =
-        anchors ? verify_chain_parsed(leaf, certs, (int)count, anchors, now, policy, &peer->not_before, &peer->issuer_not_before, &peer->expires)
-                : verify_chain(leaf, certs, (int)count, roots, roots_size, now, policy, &peer->not_before, &peer->issuer_not_before, &peer->expires);
+        anchors ? verify_chain_parsed(leaf, certs, (int)count, anchors, now, policy, &peer->not_before, &peer->issuer_not_before, &peer->expires, NULL)
+                : verify_chain(leaf, certs, (int)count, roots, roots_size, now, policy, &peer->not_before, &peer->issuer_not_before, &peer->expires, NULL);
     if (verified || cert_time(&leaf->valid_from, &peer->signing_not_before) ||
         wendy_peer_auth_role(leaf, tenant) != WENDY_PEER_ROLE_DEVICE ||
         !has_eku(leaf, MBEDTLS_OID_SERVER_AUTH, MBEDTLS_OID_SIZE(MBEDTLS_OID_SERVER_AUTH)) ||
@@ -1342,7 +1376,7 @@ static void verify_lite_issuers(void *context)
         for (mbedtls_x509_crt *cert = &chain; cert; cert = cert->next)
             parts[count++] = cert;
         j->result = verify_chain(&chain, parts, count, j->roots, j->roots_size,
-                                  j->now, NULL, NULL, NULL, NULL);
+                                  j->now, NULL, NULL, NULL, NULL, NULL);
     }
     mbedtls_x509_crt_free(&chain);
 }
@@ -1430,7 +1464,7 @@ int wendy_pki_operator_chain_policy(const uint8_t *const *data, const size_t *si
         wendy_operator_auth_check(leaf, tenant) ||
         !(leaf->MBEDTLS_PRIVATE(key_usage) & MBEDTLS_X509_KU_DIGITAL_SIGNATURE) ||
         !has_eku(leaf, MBEDTLS_OID_CLIENT_AUTH, MBEDTLS_OID_SIZE(MBEDTLS_OID_CLIENT_AUTH)) ||
-        verify_chain(leaf, certs, (int)count, roots, roots_size, now, policy, &peer->not_before, &peer->issuer_not_before, &peer->expires) ||
+        verify_chain(leaf, certs, (int)count, roots, roots_size, now, policy, &peer->not_before, &peer->issuer_not_before, &peer->expires, NULL) ||
         peer->expires <= now || cert_time(&leaf->valid_from, &peer->signing_not_before))
         goto done;
     unsigned uris = 0;
