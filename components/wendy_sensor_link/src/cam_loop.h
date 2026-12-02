@@ -27,7 +27,8 @@ enum {
 /* Reserves the physical sender shared by alternate camera channels.
  * Returns BUSY while another subscription owns it or it is stopping. */
 enum wcom_sensor_link_result cam_loop_start(int client_id, uint32_t channel_id);
-/* Atomically validates and reserves all requested channels. */
+/* Atomically validates and reserves all requested channels. The caller
+ * serializes this with other subscription and disconnect commands. */
 enum wcom_sensor_link_result cam_loop_start_many(int client_id, const uint32_t *channel_ids, size_t count);
 
 /* Stops the stream matching (client_id, channel_id) as soon as possible,

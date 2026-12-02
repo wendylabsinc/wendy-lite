@@ -27,11 +27,13 @@ receives `BUSY`; a two-channel request reserves both channels only when both
 are available.
 
 `CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3` targets the XIAO ESP32S3 Sense. Channel 0
-advertises the detected sensor's maximum MJPEG resolution as `camera`. A sensor
-with a higher mode than VGA also offers 640×480 MJPEG as `camera-vga` on channel
-2, sharing input 0. Subscribe to one mode at a time. Unsubscribe first to
-switch modes, and retry if the camera is still busy finishing the previous
-stream. The microphone supplies 16 kHz mono PCM. An audio frame carries a 20 ms
+offers the sensor's maximum MJPEG resolution as `camera`, with a VGA fallback
+if initialization at maximum fails. When channel 0 offers a higher resolution,
+channel 2 offers 640×480 MJPEG as `camera-vga` on the same input. Subscribe to
+one mode at a time. Unsubscribe first to switch modes, and retry if the camera
+is still busy finishing the previous stream. The subscription reports a failure
+if the camera cannot start the requested mode. The microphone supplies 16 kHz
+mono PCM. An audio frame carries a 20 ms
 block plus up to 140 ms that queued while the previous frame was sent, as much as the
 PDM driver queues. Audio thus keeps pace while camera chunks slow the link and
 loses samples only when one send stalls for longer than that.

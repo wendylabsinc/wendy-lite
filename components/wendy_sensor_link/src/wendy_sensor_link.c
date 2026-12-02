@@ -41,7 +41,7 @@ static enum wcom_sensor_link_result sensor_link_get_manifest(
     if (s_camera_ready && *sensor_count < max_sensors) {
         uint32_t width;
         uint32_t height;
-        cam_capture_max_dimensions(&width, &height);
+        cam_capture_primary_dimensions(&width, &height);
         sensors[(*sensor_count)++] = video_descriptor(CAM_CHANNEL_PRIMARY, "camera", width, height);
     }
     if (s_microphone_ready && *sensor_count < max_sensors) {
@@ -143,7 +143,7 @@ esp_err_t wendy_sensor_link_init(void)
     if (s_camera_ready) {
         uint32_t width;
         uint32_t height;
-        cam_capture_max_dimensions(&width, &height);
+        cam_capture_primary_dimensions(&width, &height);
         s_vga_ready = width >= CAM_FRAME_WIDTH && height >= CAM_FRAME_HEIGHT &&
                       (width > CAM_FRAME_WIDTH || height > CAM_FRAME_HEIGHT);
     }

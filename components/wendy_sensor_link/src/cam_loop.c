@@ -167,13 +167,9 @@ static void cam_loop_task(void *arg)
             taskEXIT_CRITICAL(&s_lock);
             continue;
         }
-#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3 || CONFIG_WENDY_SENSOR_LINK_ESP32S31_KORVO_1 || CONFIG_WENDY_SENSOR_LINK_MOSAICO || CONFIG_WENDY_SENSOR_LINK_FIREBEETLE_P4
+#if CONFIG_WENDY_SENSOR_LINK_ESP32S31_KORVO_1 || CONFIG_WENDY_SENSOR_LINK_MOSAICO || CONFIG_WENDY_SENSOR_LINK_FIREBEETLE_P4
         if (channel_id != CAM_CHANNEL_MICROPHONE) {
-#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
-            esp_err_t err = cam_capture_select_mode(channel_id == CAM_CHANNEL_VGA);
-#else
             esp_err_t err = cam_capture_start();
-#endif
             if (err != ESP_OK) {
                 ESP_LOGE(TAG, "camera capture could not start: %d", err);
                 taskENTER_CRITICAL(&s_lock);
@@ -383,6 +379,9 @@ enum wcom_sensor_link_result cam_loop_start_many(int client_id, const uint32_t *
         }
     }
     // Validate the complete request before reserving either channel.
+#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
+    uint32_t prepare_camera = CAM_CHANNEL_COUNT;
+#endif
     taskENTER_CRITICAL(&s_lock);
     for (size_t i = 0; i < count; ++i) {
         uint32_t channel_id = channel_ids[i];
@@ -399,7 +398,26 @@ enum wcom_sensor_link_result cam_loop_start_many(int client_id, const uint32_t *
                      pending ? "pending" : "active", stopping);
             return WCOM_SENSOR_LINK_BUSY;
         }
+#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
+        if (channel_id != CAM_CHANNEL_MICROPHONE && !sender->pending_valid && !sender->active_valid) {
+            prepare_camera = channel_id;
+        }
+#endif
     }
+#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
+    if (prepare_camera != CAM_CHANNEL_COUNT) {
+        // WendyCom serializes subscriptions and disconnects. The camera
+        // sender is idle, so prepare its mode before publishing any new
+        // reservation or acknowledging the request.
+        taskEXIT_CRITICAL(&s_lock);
+        esp_err_t err = cam_capture_select_mode(prepare_camera == CAM_CHANNEL_VGA);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "camera mode %" PRIu32 " unavailable: %s", prepare_camera, esp_err_to_name(err));
+            return WCOM_SENSOR_LINK_FAIL;
+        }
+        taskENTER_CRITICAL(&s_lock);
+    }
+#endif
     bool start[SENDER_COUNT] = {0};
     for (size_t i = 0; i < count; ++i) {
         struct sender *sender = sender_for_channel(channel_ids[i]);

@@ -69,14 +69,23 @@ static const camera_config_t s_config = {
 static camera_fb_t *s_inflight[CAM_CAPTURE_MAX_INFLIGHT];
 
 static SemaphoreHandle_t s_mutex;
-static framesize_t s_max_size = FRAMESIZE_INVALID;
+static framesize_t s_primary_size = FRAMESIZE_INVALID;
 static framesize_t s_active_size = FRAMESIZE_INVALID;
 
-static esp_err_t read_active_size(framesize_t requested)
+static esp_err_t configure_camera(framesize_t requested)
 {
+    camera_config_t config = s_config;
+    if (requested != FRAMESIZE_INVALID) {
+        config.frame_size = requested;
+    }
+    s_active_size = FRAMESIZE_INVALID;
+    esp_err_t err = esp_camera_reconfigure(&config);
+    if (err != ESP_OK) {
+        return err;
+    }
     sensor_t *sensor = esp_camera_sensor_get();
     if (!sensor || (unsigned)sensor->status.framesize >= FRAMESIZE_INVALID ||
-        (requested != FRAMESIZE_5MP && sensor->status.framesize != requested)) {
+        (requested != FRAMESIZE_INVALID && sensor->status.framesize != requested)) {
         esp_camera_deinit();
         return ESP_ERR_INVALID_STATE;
     }
@@ -85,14 +94,14 @@ static esp_err_t read_active_size(framesize_t requested)
         sensor->set_hmirror(sensor, 1);
     }
     s_active_size = sensor->status.framesize;
-    const resolution_info_t selected = resolution[s_active_size];
-    ESP_LOGI(TAG, "camera ready: %ux%u", (unsigned)selected.width, (unsigned)selected.height);
+    ESP_LOGI(TAG, "camera ready: %ux%u", (unsigned)resolution[s_active_size].width,
+             (unsigned)resolution[s_active_size].height);
     return ESP_OK;
 }
 
 esp_err_t cam_capture_init(void)
 {
-    if (s_max_size != FRAMESIZE_INVALID) {
+    if (s_primary_size != FRAMESIZE_INVALID) {
         return ESP_OK;
     }
 
@@ -103,37 +112,38 @@ esp_err_t cam_capture_init(void)
         }
     }
 
-    esp_err_t err = esp_camera_init(&s_config);
-    if (err == ESP_OK) {
-        err = read_active_size(s_config.frame_size);
+    esp_err_t err = configure_camera(FRAMESIZE_INVALID);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "maximum resolution unavailable: %s; trying VGA", esp_err_to_name(err));
+        err = configure_camera(FRAMESIZE_VGA);
     }
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "esp_camera_init failed: %s", esp_err_to_name(err));
+        ESP_LOGE(TAG, "camera initialization failed: %s", esp_err_to_name(err));
         vSemaphoreDelete(s_mutex);
         s_mutex = NULL;
         return err;
     }
 
-    s_max_size = s_active_size;
+    s_primary_size = s_active_size;
     return ESP_OK;
 }
 
-void cam_capture_max_dimensions(uint32_t *width, uint32_t *height)
+void cam_capture_primary_dimensions(uint32_t *width, uint32_t *height)
 {
-    const resolution_info_t selected = s_max_size == FRAMESIZE_INVALID ?
-                                       (resolution_info_t){0} : resolution[s_max_size];
+    const resolution_info_t selected = s_primary_size == FRAMESIZE_INVALID ?
+                                       (resolution_info_t){0} : resolution[s_primary_size];
     *width = selected.width;
     *height = selected.height;
 }
 
 esp_err_t cam_capture_select_mode(bool vga)
 {
-    if (s_max_size == FRAMESIZE_INVALID) {
+    if (s_primary_size == FRAMESIZE_INVALID) {
         return ESP_ERR_INVALID_STATE;
     }
 
     xSemaphoreTake(s_mutex, portMAX_DELAY);
-    framesize_t requested = vga ? FRAMESIZE_VGA : s_max_size;
+    framesize_t requested = vga ? FRAMESIZE_VGA : s_primary_size;
     esp_err_t err = ESP_OK;
     if (s_active_size != requested) {
         for (size_t i = 0; i < CAM_CAPTURE_MAX_INFLIGHT; ++i) {
@@ -142,12 +152,13 @@ esp_err_t cam_capture_select_mode(bool vga)
                 return ESP_ERR_INVALID_STATE;
             }
         }
-        camera_config_t config = s_config;
-        config.frame_size = requested;
-        s_active_size = FRAMESIZE_INVALID;
-        err = esp_camera_reconfigure(&config);
-        if (err == ESP_OK) {
-            err = read_active_size(requested);
+        framesize_t previous = s_active_size;
+        err = configure_camera(requested);
+        if (err != ESP_OK && previous != FRAMESIZE_INVALID) {
+            esp_err_t restored = configure_camera(previous);
+            if (restored != ESP_OK) {
+                ESP_LOGW(TAG, "failed to restore the previous camera mode: %s", esp_err_to_name(restored));
+            }
         }
     }
     xSemaphoreGive(s_mutex);
@@ -160,7 +171,7 @@ void cam_capture_deinit(void)
         esp_camera_deinit();
     }
     s_active_size = FRAMESIZE_INVALID;
-    s_max_size = FRAMESIZE_INVALID;
+    s_primary_size = FRAMESIZE_INVALID;
     if (s_mutex) {
         vSemaphoreDelete(s_mutex);
         s_mutex = NULL;

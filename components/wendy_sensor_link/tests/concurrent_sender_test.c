@@ -44,6 +44,7 @@ static const uint8_t jpeg[] = {0xff, 0xd8, 0xff, 0xd9};
 static bool camera_held;
 #if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
 static bool active_vga;
+static bool reject_vga;
 #endif
 static struct {
     int client;
@@ -153,7 +154,7 @@ static esp_err_t capture_start(unsigned channel)
 esp_err_t cam_capture_start(void) { return capture_start(0); }
 #endif
 #if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
-void cam_capture_max_dimensions(uint32_t *width, uint32_t *height)
+void cam_capture_primary_dimensions(uint32_t *width, uint32_t *height)
 {
     *width = 2048;
     *height = 1536;
@@ -162,6 +163,10 @@ esp_err_t cam_capture_select_mode(bool vga)
 {
     pthread_mutex_lock(&state_lock);
     assert(!camera_held);
+    if (vga && reject_vga) {
+        pthread_mutex_unlock(&state_lock);
+        return ESP_FAIL;
+    }
     active_vga = vga;
     pthread_mutex_unlock(&state_lock);
     return ESP_OK;
@@ -299,7 +304,7 @@ static void concurrent(void)
     size_t count;
     assert(delegate->on_sensor_link_get_manifest(sensors, 2, &count) == WCOM_SENSOR_LINK_OK && count == 2);
     uint32_t width, height;
-    cam_capture_max_dimensions(&width, &height);
+    cam_capture_primary_dimensions(&width, &height);
     assert(sensors[0].format.video.width == width);
     assert(sensors[0].format.video.height == height);
     assert(sensors[0].input_id == 0 && sensors[1].input_id == 1);
@@ -363,6 +368,11 @@ static void modes(void)
 
     uint32_t camera_modes[] = {CAM_CHANNEL_PRIMARY, CAM_CHANNEL_VGA};
     assert(delegate->on_sensor_link_subscribe(7, camera_modes, 2) == WCOM_SENSOR_LINK_FAIL);
+    uint32_t vga_and_mic[] = {CAM_CHANNEL_VGA, CAM_CHANNEL_MICROPHONE};
+    reject_vga = true;
+    assert(delegate->on_sensor_link_subscribe(6, vga_and_mic, 2) == WCOM_SENSOR_LINK_FAIL);
+    reject_vga = false;
+    // Failure left the microphone available for a different client.
     uint32_t pair[] = {CAM_CHANNEL_PRIMARY, CAM_CHANNEL_MICROPHONE};
     assert(delegate->on_sensor_link_subscribe(7, pair, 2) == WCOM_SENSOR_LINK_OK);
     wait_state(CAM_CHANNEL_PRIMARY, true);
