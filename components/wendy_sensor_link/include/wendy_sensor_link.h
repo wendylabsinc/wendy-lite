@@ -11,10 +11,11 @@ extern "C" {
  * delegate. wendy_core_init() calls it before networking starts, to reserve
  * DMA memory, so the firmware and the native apps do not call it themselves.
  * A repeated call after a successful start does nothing. Available for
- * CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3 or
- * CONFIG_WENDY_SENSOR_LINK_ESP32S31_KORVO_1 or CONFIG_WENDY_SENSOR_LINK_MOSAICO.
- * All three boards stream camera and microphone concurrently. Korvo audio is
- * stereo; Mosaico and XIAO audio is mono.
+ * CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3,
+ * CONFIG_WENDY_SENSOR_LINK_ESP32S31_KORVO_1, CONFIG_WENDY_SENSOR_LINK_MOSAICO
+ * or CONFIG_WENDY_SENSOR_LINK_FIREBEETLE_P4. The first three boards stream
+ * camera and microphone concurrently. Korvo audio is stereo; Mosaico and XIAO
+ * audio is mono. The FireBeetle P4 streams its CSI camera only.
  *
  * A missing camera or microphone does not prevent the other from working.
  * Returns ESP_OK when at least one sensor can stream, ESP_ERR_NOT_FOUND if
