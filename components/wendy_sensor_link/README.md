@@ -110,6 +110,16 @@ wendy device camera view --device wendy-lite:/dev/cu.YOUR_PORT
 The board overlay gives the same sdkconfig as the configure.py line above:
 `idf.py @boards/dfr1172_firebeetle_camera.cfg set-target esp32p4`.
 
+For an IMX219 (Raspberry Pi Camera V2) instead of the OV5647, add the IMX219
+overlay after the camera overlay. It selects the 1632x1232 RAW10 mode, and
+`project_include.cmake` gives esp_ipa the driver's ISP tuning file. Capture
+on IMX219 hardware is not verified yet.
+
+```sh
+idf.py "-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;boards/dfr1172_firebeetle_native.defaults;boards/dfr1172_firebeetle_camera.defaults;boards/dfr1172_firebeetle_imx219.defaults" set-target esp32p4
+idf.py build
+```
+
 `wendy_core_init()` starts the camera before networking, in the firmware and
 in native apps built with the same configuration: they do not call
 `wendy_sensor_link_init()`. The driver lives in the SDK component, not in
