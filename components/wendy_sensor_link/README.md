@@ -20,9 +20,9 @@ images are not transport submissions. Delivered FPS, end-to-end latency, and
 memory headroom still need measurement on the board.
 
 Boards with a microphone expose camera channel 0/input 0 and microphone channel 1/input 1.
-Each channel has its own sender and retains at most one frame until its
+Each input has its own sender and retains at most one frame until its
 transport completion callback, so the two stream concurrently and can have
-different subscribing clients. A second subscriber for an occupied channel
+different subscribing clients. A second subscriber for an occupied input
 receives `BUSY`; a two-channel request reserves both channels only when both
 are available.
 
@@ -31,8 +31,8 @@ advertises the detected sensor's maximum MJPEG resolution as `camera`. A sensor
 with a higher mode than VGA also offers 640×480 MJPEG as `camera-vga` on channel
 2, sharing input 0. Subscribe to one mode at a time. Unsubscribe first to
 switch modes, and retry if the camera is still busy finishing the previous
-stream. The microphone supplies 16 kHz mono PCM. An audio frame carries a 20 ms block plus up to
-140 ms that queued while the previous frame was sent, which is as much as the
+stream. The microphone supplies 16 kHz mono PCM. An audio frame carries a 20 ms
+block plus up to 140 ms that queued while the previous frame was sent, as much as the
 PDM driver queues. Audio thus keeps pace while camera chunks slow the link and
 loses samples only when one send stalls for longer than that.
 
