@@ -67,6 +67,10 @@ int64_t esp_timer_get_time(void) { return mock_now; }
 
 esp_err_t cam_capture_init(void) { camera_inits++; return camera_init_result; }
 void cam_capture_deinit(void) { camera_deinits++; }
+#if CONFIG_WENDY_SENSOR_LINK_FIREBEETLE_P4
+esp_err_t cam_capture_start(void) { return ESP_OK; }
+void cam_capture_stop(void) { assert(!camera_buffer_held); }
+#endif
 esp_err_t mic_init(void) { mic_inits++; return mic_init_result; }
 void mic_deinit(void) { mic_deinits++; }
 
@@ -83,8 +87,8 @@ esp_err_t cam_capture_retrieve_jpeg_frame(const uint8_t **jpeg, size_t *size,
     camera_buffer_held = true;
     *jpeg = jpeg_frame;
     *size = sizeof(jpeg_frame);
-    *width = 640;
-    *height = 480;
+    *width = CAM_FRAME_WIDTH;
+    *height = CAM_FRAME_HEIGHT;
     return ESP_OK;
 }
 
@@ -300,7 +304,7 @@ static void check_manifest(bool camera, bool microphone)
         assert(sensor->channel_id == 0 && sensor->input_id == 0);
         assert(!strcmp(sensor->name, "camera") && sensor->format_kind == WCOM_SENSOR_FORMAT_VIDEO);
         assert(sensor->format.video.codec == wendy_lite_sensorlink_VideoFormat_Codec_MJPEG);
-        assert(sensor->format.video.width == 640 && sensor->format.video.height == 480);
+        assert(sensor->format.video.width == CAM_FRAME_WIDTH && sensor->format.video.height == CAM_FRAME_HEIGHT);
     }
     if (microphone) {
         const struct wcom_sensor_descriptor *sensor = &sensors[i++];

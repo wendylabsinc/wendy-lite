@@ -31,4 +31,12 @@ menu "Wendy SensorLink"
             and the onboard ES8311 microphone as 16 kHz mono PCM. Both
             streams can run concurrently. Requires PSRAM and the Mosaico
             BSP. A missing camera does not prevent microphone streaming.
+    config WENDY_SENSOR_LINK_FIREBEETLE_P4
+        bool "Bundle FireBeetle P4 OV5647 CSI camera"
+        default n
+        depends on IDF_TARGET_ESP32P4 && !WENDY_CORE_WASM_APP_SUPPORT
+        help
+            Expose the DFR1172 CSI connector's OV5647 camera over SensorLink.
+            Uses GPIO7/8 for SCCB, PSRAM capture buffers and hardware JPEG.
+            Camera only: does not claim the microphone or thermal sensors.
 endmenu
