@@ -24,7 +24,7 @@ head = r'''
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
-enum { WN_LAN = 1, WN_BLE = 2, WN_ESPNOW = 4 };
+enum { WN_LAN = 1, WN_BLE = 2, WN_ESPNOW = 4, WN_USB = 5 };
 struct wn_candidate { int port, medium; char address[64], device[37]; };
 struct wn_selection { struct wn_candidate candidates[1]; };
 struct wendy_pki_stream { int unused; };
@@ -122,7 +122,18 @@ int main(int argc, char **argv) {
  free(channel);
  large_allocation_ok = true;
  test_scope.placement = WENDY_NET_MEMORY_INTERNAL;
- if (!strcmp(argv[1], "peer_pin")) {
+ if (!strcmp(argv[1], "usb_stream")) {
+  candidate.medium = WN_USB;
+  test_scope.placement = WENDY_NET_MEMORY_EXTERNAL;
+  link.setup_server = link.setup_have_stream = true;
+  begin_setup(&link, &candidate, -1);
+  assert(link.setup_fd < 0 && !link.setup_connecting && link.tls_channel);
+  assert(wna_buffer_space(&link.tls_channel->input) ==
+         (CONFIG_IDF_TARGET_ESP32S3 ? 6 * 1024 : WNA_IO_BYTES));
+  worker_accept = true;
+  assert(advance_setup(&link, clock_us) == 1 && !connection_checks && io_calls == 1);
+  assert(link.tls_state.lent && link.setup_pending);
+ } else if (!strcmp(argv[1], "peer_pin")) {
   candidate.medium = WN_BLE;
   const char *peer = "00000000-0000-4000-8000-000000000005";
   strcpy(selection.candidates[0].device, peer);
@@ -181,7 +192,7 @@ with tempfile.TemporaryDirectory() as tmp:
                         '-DCONFIG_IDF_TARGET_ESP32S3=' + ('1' if target == 's3' else '0'),
                         '-fsanitize=address,undefined', '-I' + str(root / 'include'),
                         str(p / 'test.c'), str(root / 'src/actor.c'), '-o', str(p / 'test')], check=True)
-        for case in ('peer_pin', 'allocation', 'admission', 'deadline', 'cancel', 'loan', 'ready'):
+        for case in ('usb_stream', 'peer_pin', 'allocation', 'admission', 'deadline', 'cancel', 'loan', 'ready'):
             result = subprocess.run([str(p / 'test'), case])
             print(f'{target} {case}: ' + ('PASS' if result.returncode == 0 else 'FAIL'), flush=True)
             if result.returncode:

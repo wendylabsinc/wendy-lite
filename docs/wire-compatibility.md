@@ -69,6 +69,19 @@ fields and incompatible versions alongside those tests.
 | DNS bootstrap and direct timestamp HTTPS | Standard DNS query/response fields and RR `RDLENGTH`; ordinary HTTPS/TLS to the configured timestamp authority | Unknown DNS RR types are skipped by their lengths while known answer fields remain checked. Direct timestamp traffic retains TLS, HTTP and RFC 3161 framing; no peer timestamp tunnel is started. |
 | Korvo benchmark serial JSON | Per-record `version=1`; absent version means legacy version 1 | Unknown record versions, test names and optional targets are ignored. Required known qualification results still must be present and successful. Extra object members are ignored. |
 
+## Native USB mesh stream
+
+The XIAO S3 relay build uses `idf.py -D IDF_TARGET=esp32s3 @boards/seeed_xiao_esp32s3_usb_relay.cfg build` in a fresh build directory. Its local management handshake advertises WendyCom 2.1. A host may then open one stream on category 1, channel 0. Category 0 continues to carry management. A 2.0 peer uses ordinary management.
+
+| Body (bytes in hex) | Meaning |
+| --- | --- |
+| `01 01` | Host requests stream version 1. |
+| `02 01`, `03`, `07` | Relay accepts with one chunk of initial credit, reports busy, or rejects the requested version. |
+| `04 credit [data]` | Host exchanges up to 1024 ordered TLS bytes. The relay replies in the same format. Credit 1 permits one chunk in the opposite direction, credit 0 permits an empty poll. Host credit applies to this reply, relay credit to the next request. |
+| `05`, `06` | Host closes the stream. Relay acknowledges closure or reports that the stream has ended. |
+
+The host waits for each reply before sending another exchange. Both sides apply normal serial escaping. A lost exchange, invalid credit, or physical disconnect ends the stream. Reconnection opens a fresh stream and authenticates the mesh peers again. The relay admits the stream through its normal link budget.
+
 ## Manifest lifetime policy
 
 The signed device/operator body remains version 4, with the same signature
