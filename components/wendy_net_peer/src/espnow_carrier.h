@@ -15,6 +15,7 @@ esp_err_t wn_espnow_start(unsigned channel);
 void wn_espnow_stop(void);
 bool wn_espnow_channel_live(unsigned channel);
 int wn_espnow_listener(void);
+int64_t wn_espnow_tx_deadline(void);
 int wn_espnow_accept(struct wn_candidate *);
 int wn_espnow_connect(const struct wn_candidate *, bool *connecting);
 void wn_espnow_poll(const char *tenant, const char *device, bool accepting,

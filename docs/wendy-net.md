@@ -100,9 +100,10 @@ is no per-neighbour leaf configuration.
 
 ### ESP-NOW
 
-The C5 and C6 profiles can also use ESP-NOW v2. The FireBeetle P4 native
-profile uses its C6 companion with the Wendy ESP-Hosted bridge. Enable ESP-NOW
-and select the same 2.4 GHz channel on the participating devices:
+The XIAO ESP32-S3 native profile and the C5 and C6 profiles can use ESP-NOW
+v2. The FireBeetle P4 native profile uses its C6 companion with the Wendy
+ESP-Hosted bridge. Enable ESP-NOW and select the same 2.4 GHz channel on the
+participating devices:
 
 ```sh
 wendy --device wendy-lite:PORT device wendy-net configure \
@@ -131,9 +132,11 @@ If the configured AP is unreachable, ESP-NOW can start during Wi-Fi retry
 backoff. Later retry scans can pause radio traffic while the TCP session stays
 open. ESP-NOW error codes are firmware diagnostics and can change across builds.
 
-Firmware with ESP-NOW reads saved settings from older firmware. If you roll
-back to a build without ESP-NOW, it reads the settings last saved by the older
-firmware. Reapply any carrier changes you want to keep after a rollback.
+Firmware with ESP-NOW reads saved settings from older firmware. Older builds
+that use a separate settings record resume their previously saved configuration.
+On an S3, before downgrading to firmware without native ESP-NOW,
+enable a carrier the older build supports and save with ESP-NOW disabled.
+Otherwise that build can reject the saved settings and disable participation.
 
 For a FireBeetle P4 release that includes a C6 companion image, `wendy install`
 checks and updates the radio over native USB after installing Wendy Lite. To
