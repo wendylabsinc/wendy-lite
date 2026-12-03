@@ -1680,7 +1680,14 @@ static int setup_hello(struct peer_state *link)
             return -1;
     }
     struct wnc_io io = {.context = link, .read = carrier_read, .write = carrier_write};
-    if (wnc_init(&link->carrier, &io, link->control, PEER_CONTROL_BYTES, 8192, 65536) ||
+    size_t queue_limit = 8192;
+#if CONFIG_IDF_TARGET_ESP32S3
+    /* Forwarded IP bursts share the carrier with routing and control frames.
+     * Frames are charged on demand under the mesh budget. */
+    if (link->tls_channel->output.storage)
+        queue_limit = 32 * 1024;
+#endif
+    if (wnc_init(&link->carrier, &io, link->control, PEER_CONTROL_BYTES, queue_limit, 65536) ||
         wnc_fair_scheduler(&link->carrier, CONFIG_WENDY_NET_ROUTING_QUEUE_FRAMES) ||
         (link->operator_peer && wnc_operator_router(&link->carrier)))
         return -1;
