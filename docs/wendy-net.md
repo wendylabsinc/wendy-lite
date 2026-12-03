@@ -22,8 +22,8 @@ The release catalog includes these profiles with Wendy Net and WASM support:
 
 | Profile | Required hardware | Guest linear-memory ceiling | Mesh memory ceiling | Mesh connections |
 | --- | --- | --- | --- | --- |
-| `esp32c5_net_psram` | ESP32-C5, 8 MiB flash and 8 MiB quad PSRAM | 5 MiB | 2 MiB total, PSRAM preferred | Up to 3 BLE and 3 Wi-Fi |
-| `esp32c6_net` | ESP32-C6, 8 MiB flash | 64 KiB | 160 KiB internal RAM | One BLE **or** one Wi-Fi |
+| `esp32c5_net_psram` | ESP32-C5, 8 MiB flash and 8 MiB quad PSRAM | 5 MiB | 2 MiB total, PSRAM preferred | Up to 8 total, including at most 3 BLE |
+| `esp32c6_net` | ESP32-C6, 8 MiB flash | 64 KiB | 160 KiB internal RAM | One connection over BLE, Wi-Fi or ESP-NOW |
 
 Memory ceilings bound allocations; they are not reserved when mesh is off or
 preallocated in full when it starts. Radio and internal-memory availability can
@@ -68,36 +68,31 @@ configure its Wi-Fi connection first. Select it through its existing management
 connection; USB is useful while changing wireless settings. Replace `PORT` below
 with the serial device shown by `wendy discover`.
 
-For a C5 with both transports enabled:
+For example, use these settings on a C5 to enable Bluetooth and Wi-Fi and
+allow one more incoming Wi-Fi connection after the board has started two.
 
 ```sh
-wendy --device wendy-lite:PORT device wendy-net configure \
-  --participate=true --ble=true --infrastructure-wifi=true --nan=false \
-  --ble-outgoing-links=2 --ble-max-links=3 --wifi-outgoing-links=2 --wifi-max-links=3
-wendy --device wendy-lite:PORT device wendy-net status
+wendy net configure --device wendy-lite:PORT \
+  --participate=true --ble=true --infrastructure-wifi=true \
+  --wifi-outgoing-links=2 --wifi-max-links=3
+wendy net status --device wendy-lite:PORT
 ```
 
-Outgoing counts locally initiated links, including setup. Max counts incoming
-and outgoing links together. Fresh PSRAM devices default to 2 outgoing Wi-Fi
-links and 4 total, within the board's slot capacity. A saved Wi-Fi limit of 2
-upgrades to 2 outgoing and 2 total. Set outgoing to 0 for incoming-only
-participation. Each carrier also shares the board's finite mesh slot pool.
+A fresh PSRAM board can start two Wi-Fi connections and have four in total.
+If Wi-Fi was capped at two connections before an upgrade, both Wi-Fi limits stay at two.
+All connection types share the board’s capacity, shown by `wendy net status`.
 
-For a C6 using Wi-Fi:
+The constrained C6 connects to one peer at a time. For Wi-Fi, use the following command.
 
 ```sh
-wendy --device wendy-lite:PORT device wendy-net configure \
-  --participate=true --ble=false --infrastructure-wifi=true --nan=false \
-  --wifi-outgoing-links=1 --wifi-max-links=1
+wendy net configure --device wendy-lite:PORT \
+  --participate=true --ble=false --infrastructure-wifi=true
 ```
 
-To select BLE instead, set `--ble=true --infrastructure-wifi=false`. C6 enforces
-this choice at runtime; it does not need a different firmware image. A change
-between BLE and Wi-Fi saves the settings and restarts the device. The CLI reports
-that settings were applied and the device is restarting. Reconnect afterwards.
-Enabling both returns a one-carrier-only error. An unavailable BLE, Wi-Fi or NAN
-carrier returns an explicit unsupported-carrier error rather than silently
-ignoring the request. NAN is not available in these profiles.
+To select BLE, set `--ble=true --infrastructure-wifi=false`. If the C6 was
+using ESP-NOW, include `--espnow=false` when switching to Wi-Fi or BLE.
+Switching between BLE and Wi-Fi restarts the board. Reconnect after it boots
+and run `wendy net status` to check the change.
 
 Omitted settings retain their previous values. Status reports the requested and
 applied settings, connection state, active links and mesh memory use. Peers are
@@ -111,7 +106,7 @@ profile uses its C6 companion with the Wendy ESP-Hosted bridge. Enable ESP-NOW
 and select the same 2.4 GHz channel on the participating devices:
 
 ```sh
-wendy --device wendy-lite:PORT device wendy-net configure \
+wendy net configure --device wendy-lite:PORT \
   --participate=true --espnow=true --espnow-channel=11
 ```
 
@@ -162,7 +157,7 @@ idf.py -C /tmp/wendy-hosted-espnow/slave merge-bin -o /tmp/network_adapter.facto
 Disable participation with:
 
 ```sh
-wendy --device wendy-lite:PORT device wendy-net configure --participate=false
+wendy net configure --device wendy-lite:PORT --participate=false
 ```
 
 Disabling stops mesh tasks and releases their allocations. Ordinary management

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Immutable source pin for firmware and console generation.
-SHARED_GRPC_API_CONTRACTS_REF="635e34b3de0b18dbb2d1c1324c0bfa660f3dd6ad"
+SHARED_GRPC_API_CONTRACTS_REF="71dc187d94c9789eff86aa3ddd814c0869e67f34"
 SHARED_GRPC_API_CONTRACTS_INPUT="https://github.com/wendylabsinc/service-protos.git#ref=$SHARED_GRPC_API_CONTRACTS_REF"
 SHARED_GRPC_API_CONTRACTS_PROTOS=(
     "wendylite/v1/wendy_com_msg.proto"

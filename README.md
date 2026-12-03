@@ -820,10 +820,10 @@ Cloud connections use the [TLS handoff and reconnect loop](docs/cloud-relay.md).
 
 The release catalog also offers **esp32c5_net_psram** (8 MiB flash, 8 MiB quad
 PSRAM) and **esp32c6_net** (8 MiB flash) with Wendy Net and WASM compiled in.
-Mesh remains off until enabled over WendyCom. C5 permits a 5 MiB guest and up to
-three carriers per transport; C6 permits a 64 KiB guest and one selected BLE or
-Wi-Fi carrier. See [Wendy Net configuration](docs/wendy-net.md) for enable/disable
-commands, connection limits and hardware requirements.
+Wendy Net is enabled by default on these profiles. C5 supports a 5 MiB guest
+and can relay traffic between several peers. C6 supports a 64 KiB guest and
+connects to one peer at a time. See [Wendy Net configuration](docs/wendy-net.md)
+for setup and board limits.
 
 See [Bluetooth radio settings](docs/bluetooth-radio.md) to select a mesh BLE
 profile or configure device-wide transmit power on ESP32-C5/C6.
