@@ -252,9 +252,9 @@ typedef struct _WendyComBluetoothPowerSetParams {
 /* Reservations include pending setup. Outgoing is a subset of max. */
 typedef struct _WendyComNetLinkLimits {
     bool has_outgoing;
-    uint32_t outgoing;
+    uint8_t outgoing;
     bool has_max;
-    uint32_t max;
+    uint8_t max;
 } WendyComNetLinkLimits;
 
 typedef struct _WendyComNetConfig {
@@ -263,17 +263,17 @@ typedef struct _WendyComNetConfig {
     bool infrastructure_wifi;
     bool nan;
     /* Legacy projections for clients predating per-carrier limits. */
-    uint32_t max_links;
-    uint32_t ble_links;
-    uint32_t wifi_links;
-    uint32_t nan_links;
+    uint8_t max_links;
+    uint8_t ble_links;
+    uint8_t wifi_links;
+    uint8_t nan_links;
     WendyComBleProfile ble_profile;
     bool has_espnow;
     bool espnow;
     bool has_espnow_channel;
     uint32_t espnow_channel;
     bool has_espnow_links;
-    uint32_t espnow_links; /* Locally initiated links, including setup. */
+    uint8_t espnow_links; /* Locally initiated links, including setup. */
     bool has_espnow_rate;
     WendyComEspnowRate espnow_rate; /* Preferred unicast ceiling. Discovery uses 1 Mbit/s. */
     /* Presence in desired advertises configuration support for this carrier. */
@@ -1766,11 +1766,11 @@ extern const pb_msgdesc_t WendyComMessage_msg;
 #define WendyComHostedCompanionInfo_size         33
 #define WendyComHostedCompanionOtaBeginParams_size 6
 #define WendyComHostedCompanionOtaEndParams_size 0
-#define WendyComNetConfig_size                   108
+#define WendyComNetConfig_size                   69
 #define WendyComNetGetParams_size                0
-#define WendyComNetLinkLimits_size               12
-#define WendyComNetSetParams_size                110
-#define WendyComNetStatus_size                   285
+#define WendyComNetLinkLimits_size               6
+#define WendyComNetSetParams_size                71
+#define WendyComNetStatus_size                   207
 #define WendyComNetTopologyParams_size           17
 #define WendyComOpenChannel_size                 0
 #define WendyComPingParams_size                  0

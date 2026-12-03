@@ -13,6 +13,7 @@ static size_t operator_wire(uint8_t *wire, size_t capacity, bool longest)
     message.msg.response.request_id = 7;
     message.msg.response.which_data = WendyComResponse_net_topology_tag;
     WendyComNetTopologyPage *page = &message.msg.response.data.net_topology;
+    *page = (WendyComNetTopologyPage)WendyComNetTopologyPage_init_zero;
     const uint8_t tenant[16] = {0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x41, 0x11,
                                 0x81, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11};
     const uint8_t instance[16] = {0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0x4a, 0xaa,
@@ -67,6 +68,7 @@ int main(int argc, char **argv)
     response->request_id = 7;
     response->which_data = WendyComResponse_net_topology_tag;
     WendyComNetTopologyPage *page = &response->data.net_topology;
+    *page = (WendyComNetTopologyPage)WendyComNetTopologyPage_init_zero;
     for (unsigned i = 0; i < 16; i++) {
         page->tenant[i] = (uint8_t)(i + 1);
         page->device[i] = (uint8_t)(i + 17);

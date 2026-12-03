@@ -380,7 +380,12 @@ static esp_err_t load_saved(WendyComNetConfig *config)
     nvs_close(h);
     if (result != ESP_OK)
         return result;
-    if (size != (modern ? sizeof current : sizeof r) || r.magic != SETTINGS_MAGIC || (r.flags & ~valid_flags))
+    if (size != (modern ? sizeof current : sizeof r) || r.magic != SETTINGS_MAGIC ||
+        (r.flags & ~valid_flags) || r.links > CONFIG_WENDY_NET_MAX_LINKS ||
+        r.ble > CONFIG_WENDY_NET_BLE_CHANNELS || r.wifi > CONFIG_WENDY_NET_MAX_LINKS || r.nan > 1 ||
+        (modern && (current.wifi_outgoing > r.wifi || current.ble_outgoing > r.ble ||
+                    !current.espnow_max || current.espnow_max > CONFIG_WENDY_NET_MAX_LINKS ||
+                    current.espnow_outgoing > current.espnow_max)))
         return ESP_ERR_INVALID_ARG;
 
     WendyComNetConfig c = {.enabled = (r.flags & 1) != 0,
