@@ -382,8 +382,24 @@ static void concurrent_ring(void)
     assert(!pthread_join(producer, NULL));
     assert(!wnap_available(&pipe.ring));
 }
+static void external_output_after_input_eof(void)
+{
+    uint8_t storage[WNA_IO_BYTES + 64] = {0};
+    uint8_t payload[sizeof storage];
+    memset(payload, 0x5a, sizeof payload);
+    struct wna_channel channel = {.eof = true};
+    channel.output.storage = storage;
+    channel.output.capacity = sizeof storage;
+    assert(write_bio(&channel, payload, 1) == 1);
+    assert(storage[0] == payload[0]);
+    assert(write_bio(&channel, payload + 1, sizeof payload - 1) == sizeof payload - 1);
+    assert(!memcmp(storage, payload, sizeof storage));
+    assert(write_bio(&channel, payload, 1) == -3);
+}
+
 int main(void)
 {
+    external_output_after_input_eof();
     wrap_ring(256);
     wrap_ring(768);
     wrap_ring(1024);
