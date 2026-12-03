@@ -123,7 +123,7 @@ static ssize_t write_bio(void *context, const void *bytes, size_t size)
         return -3;
     if (size > room)
         size = room;
-    memcpy(channel->output.bytes + channel->output.size, bytes, size);
+    memcpy(wna_buffer_data(&channel->output) + channel->output.size, bytes, size);
     channel->output.size += size;
     return (ssize_t)size;
 }
@@ -334,12 +334,32 @@ static int step(struct native_flow *f, int64_t now)
     int result = plaintext(f, now);
     return result < 0 ? ending(f, "plaintext-or-backend", now) : progress || result;
 }
+static struct native_flow *allocate_flow(void)
+{
+#if CONFIG_IDF_TARGET_ESP32S3
+    /* A relay-sized PSRAM BIO reduces small TCP_NODELAY sends when the
+     * native management endpoint writes encrypted records to its VIP. */
+    size_t capacity = CONFIG_WENDY_NET_TCP_RELAY_BUFFER_SIZE;
+    if (capacity > WNA_IO_BYTES &&
+        wendy_net_memory_scope_current().placement == WENDY_NET_MEMORY_EXTERNAL) {
+        struct native_flow *flow = wendy_net_calloc(1, sizeof *flow + 2 * capacity);
+        if (flow) {
+            uint8_t *storage = (uint8_t *)(flow + 1);
+            flow->channel.input.storage = storage;
+            flow->channel.output.storage = storage + capacity;
+            flow->channel.input.capacity = flow->channel.output.capacity = capacity;
+            return flow;
+        }
+    }
+#endif
+    return wendy_net_calloc(1, sizeof(struct native_flow));
+}
 int wendy_net_agent_poll(void)
 {
     int progress = 0, fd = take_pending();
     if (fd >= 0) {
         struct native_flow *f =
-            flow_count < CONFIG_WENDY_NET_APP_MAX_FLOWS ? wendy_net_calloc(1, sizeof *f) : NULL;
+            flow_count < CONFIG_WENDY_NET_APP_MAX_FLOWS ? allocate_flow() : NULL;
         if (!f)
             ESP_LOGD("net-native-agent", "native VIP admission unavailable: live=%u limit=%u",
                      flow_count, (unsigned)CONFIG_WENDY_NET_APP_MAX_FLOWS);
