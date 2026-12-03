@@ -15,6 +15,7 @@
 #include "lwip/tcpip.h"
 #include "mdns.h"
 #include "wendy_conf.h"
+#include "wendy_com_usb_mesh.h"
 #include "wendy_net_peer.h"
 #include "wendy_net_peer_protocol.h"
 #include "wendy_net_control.h"
@@ -1262,6 +1263,12 @@ static int update_listener(struct peer_state *s, const char *tenant, const char 
 }
 static void close_session(struct peer_state *s, int candidate)
 {
+#if CONFIG_WENDY_NET_USB
+    if (s->candidate.medium == WN_USB && s->setup_have_stream) {
+        wcom_usb_release();
+        s->setup_have_stream = false;
+    }
+#endif
     if (s->candidate.medium == WN_ESPNOW)
         wn_espnow_clear_link_rate(s);
     candidate = s->candidate_held ? s->candidate_index : -1;
@@ -1408,6 +1415,10 @@ static bool medium_available(struct peer_state *root, enum wn_medium medium)
         return root->config.ble && used.ble < root->config.ble_links;
     if (medium == WN_ESPNOW)
         return root->config.espnow && wn_espnow_listener() >= 0;
+#if CONFIG_WENDY_NET_USB
+    if (medium == WN_USB)
+        return true; /* The physical mailbox has one owner. */
+#endif
     return medium == WN_LAN && root->config.infrastructure_wifi &&
            used.lan < root->config.wifi_links;
 #endif
@@ -1748,8 +1759,8 @@ static struct wna_channel *allocate_carrier_channel(const struct wn_candidate *c
     enum { BUFFERED_IO_BYTES = 6 * 1024 };
     bool use_external_buffers = candidate->medium == WN_ESPNOW;
 #if CONFIG_IDF_TARGET_ESP32S3
-    /* Let S3 Wi-Fi transit carry complete TLS records through the BIO. */
-    use_external_buffers |= candidate->medium == WN_LAN;
+    /* Buffer transit TLS records in PSRAM on the higher-bandwidth S3 links. */
+    use_external_buffers |= candidate->medium == WN_LAN || candidate->medium == WN_USB;
 #endif
     if (use_external_buffers &&
         wendy_net_memory_scope_current().placement == WENDY_NET_MEMORY_EXTERNAL) {
@@ -2066,7 +2077,8 @@ static int admit_link(struct peer_state *root, struct peer_state *link)
             active++;
     ESP_LOGI(TAG, "authenticated carrier admitted: peer=%s medium=%s link=%llu active=%u",
              link->operator_peer ? link->operator_peer->principal : link->candidate.device,
-             link->setup_have_stream            ? "BLE"
+             link->candidate.medium == WN_USB    ? "USB"
+             : link->setup_have_stream            ? "BLE"
              : link->candidate.medium == WN_ESPNOW ? "ESP-NOW"
              : link->candidate.medium == WN_NAN ? "NAN"
                                                 : "LAN",
@@ -2693,6 +2705,26 @@ static void router_run(struct peer_state *root)
         }
         struct wn_candidate hint = {.medium = WN_LAN, .port = 43024, .cost = WNR_LAN_COST};
         bool accepted = false;
+#if CONFIG_WENDY_NET_USB
+        bool usb_room = root->clock_ready && setup_capacity_available(root) &&
+                        setup_room(root) && medium_available(root, WN_USB);
+        wcom_usb_admission(usb_room, wnad_wake);
+        if (usb_room && wcom_usb_take()) {
+            struct peer_state *link = reserve_slot(root);
+            if (!link)
+                wcom_usb_release();
+            else {
+                struct wn_candidate usb = {.medium = WN_USB, .port = 1, .cost = 64,
+                                           .address = "native-usb", .passive = true};
+                link->setup_stream = (struct wendy_pki_stream){
+                    .read = wcom_usb_read, .write = wcom_usb_write};
+                link->setup_have_stream = true;
+                link->setup_server = true;
+                begin_setup(link, &usb, -1);
+                accepted = true;
+            }
+        }
+#endif
 #if CONFIG_WENDY_NET_BLE
         struct wble_mesh_peer remote;
         struct wble_mesh_pipe *pipe =
@@ -2833,6 +2865,9 @@ static void router_run(struct peer_state *root)
                 output_drained = false;
 #endif
         }
+#if CONFIG_WENDY_NET_USB
+        output_drained &= wcom_usb_drained();
+#endif
         wn_settings_poll(output_drained);
 #if CONFIG_WENDY_NET_BLE
         /* Apply the same actor admission decision before NimBLE allocates an
@@ -3114,6 +3149,9 @@ static void run(void *argument)
     atomic_store(&runtime_error, 0);
     atomic_store(&runtime_state, WendyComNetState_WENDY_COM_NET_RUNNING);
     router_run(s);
+#if CONFIG_WENDY_NET_USB
+    wcom_usb_admission(false, NULL);
+#endif
     finish_shutdown(s);
     atomic_store(&topology_actor, NULL);
     wendy_net_memory_scope_leave(previous);
