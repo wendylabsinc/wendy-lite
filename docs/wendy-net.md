@@ -111,9 +111,9 @@ wendy net configure --device wendy-lite:PORT \
 ```
 
 On the standalone C6, also set `--ble=false --infrastructure-wifi=false` in
-the same command. Its one-connection total still applies. On PSRAM profiles,
-`--espnow-outgoing-links` defaults to three and `--espnow-max-links` defaults
-to the board's mesh slot capacity. Use `--espnow=false` to disable the carrier.
+the same command. Its one-connection total still applies. On a fresh PSRAM
+board, ESP-NOW is off. Once enabled, it can start two connections and have three
+in total. Adjust these with `--espnow-outgoing-links` and `--espnow-max-links`.
 
 Set `--espnow-rate` to `1`, `2`, `6`, `12`, or `24` Mbit/s to cap the preferred
 unicast PHY rate. The default is `12`. Discovery and initial connection setup

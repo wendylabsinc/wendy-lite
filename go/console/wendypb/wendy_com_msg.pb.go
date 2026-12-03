@@ -1866,12 +1866,15 @@ type WendyComNetConfig struct {
 	EspnowLinks   *uint32             `protobuf:"varint,12,opt,name=espnow_links,json=espnowLinks,proto3,oneof" json:"espnow_links,omitempty"`                      // Locally initiated links, including setup.
 	EspnowRate    *WendyComEspnowRate `protobuf:"varint,13,opt,name=espnow_rate,json=espnowRate,proto3,enum=WendyComEspnowRate,oneof" json:"espnow_rate,omitempty"` // Preferred unicast ceiling. Discovery uses 1 Mbit/s.
 	// Presence in desired advertises configuration support for this carrier.
-	WifiLimits    *WendyComNetLinkLimits `protobuf:"bytes,14,opt,name=wifi_limits,json=wifiLimits,proto3" json:"wifi_limits,omitempty"`
-	BleLimits     *WendyComNetLinkLimits `protobuf:"bytes,15,opt,name=ble_limits,json=bleLimits,proto3" json:"ble_limits,omitempty"`
-	EspnowLimits  *WendyComNetLinkLimits `protobuf:"bytes,16,opt,name=espnow_limits,json=espnowLimits,proto3" json:"espnow_limits,omitempty"`
-	NanLimits     *WendyComNetLinkLimits `protobuf:"bytes,17,opt,name=nan_limits,json=nanLimits,proto3" json:"nan_limits,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	WifiLimits   *WendyComNetLinkLimits `protobuf:"bytes,14,opt,name=wifi_limits,json=wifiLimits,proto3" json:"wifi_limits,omitempty"`
+	BleLimits    *WendyComNetLinkLimits `protobuf:"bytes,15,opt,name=ble_limits,json=bleLimits,proto3" json:"ble_limits,omitempty"`
+	EspnowLimits *WendyComNetLinkLimits `protobuf:"bytes,16,opt,name=espnow_limits,json=espnowLimits,proto3" json:"espnow_limits,omitempty"`
+	NanLimits    *WendyComNetLinkLimits `protobuf:"bytes,17,opt,name=nan_limits,json=nanLimits,proto3" json:"nan_limits,omitempty"`
+	// Omitted by firmware without an Ethernet mesh carrier.
+	Ethernet       *bool                  `protobuf:"varint,18,opt,name=ethernet,proto3,oneof" json:"ethernet,omitempty"`
+	EthernetLimits *WendyComNetLinkLimits `protobuf:"bytes,19,opt,name=ethernet_limits,json=ethernetLimits,proto3" json:"ethernet_limits,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *WendyComNetConfig) Reset() {
@@ -2019,6 +2022,20 @@ func (x *WendyComNetConfig) GetEspnowLimits() *WendyComNetLinkLimits {
 func (x *WendyComNetConfig) GetNanLimits() *WendyComNetLinkLimits {
 	if x != nil {
 		return x.NanLimits
+	}
+	return nil
+}
+
+func (x *WendyComNetConfig) GetEthernet() bool {
+	if x != nil && x.Ethernet != nil {
+		return *x.Ethernet
+	}
+	return false
+}
+
+func (x *WendyComNetConfig) GetEthernetLimits() *WendyComNetLinkLimits {
+	if x != nil {
+		return x.EthernetLimits
 	}
 	return nil
 }
@@ -4989,7 +5006,7 @@ const file_wendy_com_msg_proto_rawDesc = "" +
 	"\boutgoing\x18\x01 \x01(\rH\x00R\boutgoing\x88\x01\x01\x12\x15\n" +
 	"\x03max\x18\x02 \x01(\rH\x01R\x03max\x88\x01\x01B\v\n" +
 	"\t_outgoingB\x06\n" +
-	"\x04_max\"\xfd\x05\n" +
+	"\x04_max\"\xec\x06\n" +
 	"\x11WendyComNetConfig\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x10\n" +
 	"\x03ble\x18\x02 \x01(\bR\x03ble\x12/\n" +
@@ -5014,11 +5031,14 @@ const file_wendy_com_msg_proto_rawDesc = "" +
 	"ble_limits\x18\x0f \x01(\v2\x16.WendyComNetLinkLimitsR\tbleLimits\x12;\n" +
 	"\respnow_limits\x18\x10 \x01(\v2\x16.WendyComNetLinkLimitsR\fespnowLimits\x125\n" +
 	"\n" +
-	"nan_limits\x18\x11 \x01(\v2\x16.WendyComNetLinkLimitsR\tnanLimitsB\t\n" +
+	"nan_limits\x18\x11 \x01(\v2\x16.WendyComNetLinkLimitsR\tnanLimits\x12\x1f\n" +
+	"\bethernet\x18\x12 \x01(\bH\x04R\bethernet\x88\x01\x01\x12?\n" +
+	"\x0fethernet_limits\x18\x13 \x01(\v2\x16.WendyComNetLinkLimitsR\x0eethernetLimitsB\t\n" +
 	"\a_espnowB\x11\n" +
 	"\x0f_espnow_channelB\x0f\n" +
 	"\r_espnow_linksB\x0e\n" +
-	"\f_espnow_rate\"\x16\n" +
+	"\f_espnow_rateB\v\n" +
+	"\t_ethernet\"\x16\n" +
 	"\x14WendyComNetGetParams\"B\n" +
 	"\x14WendyComNetSetParams\x12*\n" +
 	"\x06config\x18\x01 \x01(\v2\x12.WendyComNetConfigR\x06config\"\xb8\x06\n" +
@@ -5397,76 +5417,77 @@ var file_wendy_com_msg_proto_depIdxs = []int32{
 	34, // 13: WendyComNetConfig.ble_limits:type_name -> WendyComNetLinkLimits
 	34, // 14: WendyComNetConfig.espnow_limits:type_name -> WendyComNetLinkLimits
 	34, // 15: WendyComNetConfig.nan_limits:type_name -> WendyComNetLinkLimits
-	35, // 16: WendyComNetSetParams.config:type_name -> WendyComNetConfig
-	35, // 17: WendyComNetStatus.desired:type_name -> WendyComNetConfig
-	35, // 18: WendyComNetStatus.applied:type_name -> WendyComNetConfig
-	5,  // 19: WendyComNetStatus.state:type_name -> WendyComNetState
-	38, // 20: WendyComNetTopologyPage.status:type_name -> WendyComNetStatus
-	40, // 21: WendyComNetTopologyPage.record:type_name -> WendyComNetTopologyRecord
-	6,  // 22: WendyComConsoleData.io:type_name -> WendyComConsoleIo
-	11, // 23: WendyComCommand.ping:type_name -> WendyComPingParams
-	12, // 24: WendyComCommand.reboot:type_name -> WendyComRebootParams
-	13, // 25: WendyComCommand.app_push_begin:type_name -> WendyComAppPushBeginParams
-	14, // 26: WendyComCommand.app_push_data:type_name -> WendyComAppPushDataParams
-	15, // 27: WendyComCommand.app_push_end:type_name -> WendyComAppPushEndParams
-	16, // 28: WendyComCommand.app_start:type_name -> WendyComAppStartParams
-	17, // 29: WendyComCommand.app_stop:type_name -> WendyComAppStopParams
-	26, // 30: WendyComCommand.get_device_identity:type_name -> WendyComGetDeviceIdentityParams
-	42, // 31: WendyComCommand.get_device_info:type_name -> WendyComGetDeviceInfoParams
-	48, // 32: WendyComCommand.console_attach:type_name -> WendyComConsoleAttachParams
-	49, // 33: WendyComCommand.console_detach:type_name -> WendyComConsoleDetachParams
-	23, // 34: WendyComCommand.conf_push_begin:type_name -> WendyComConfPushBeginParams
-	24, // 35: WendyComCommand.conf_push_data:type_name -> WendyComConfPushDataParams
-	25, // 36: WendyComCommand.conf_push_end:type_name -> WendyComConfPushEndParams
-	67, // 37: WendyComCommand.sensor_link_get_manifest:type_name -> wendylite.v1.GetSensorManifest
-	68, // 38: WendyComCommand.sensor_link_subscribe:type_name -> wendylite.v1.Subscribe
-	69, // 39: WendyComCommand.sensor_link_unsubscribe:type_name -> wendylite.v1.Unsubscribe
-	43, // 40: WendyComCommand.enrollment_challenge:type_name -> WendyComEnrollmentChallengeParams
-	46, // 41: WendyComCommand.sync_time:type_name -> WendyComSyncTimeParams
-	45, // 42: WendyComCommand.enrollment_reset:type_name -> WendyComEnrollmentResetParams
-	36, // 43: WendyComCommand.net_get:type_name -> WendyComNetGetParams
-	37, // 44: WendyComCommand.net_set:type_name -> WendyComNetSetParams
-	39, // 45: WendyComCommand.net_topology:type_name -> WendyComNetTopologyParams
-	32, // 46: WendyComCommand.bluetooth_power_get:type_name -> WendyComBluetoothPowerGetParams
-	33, // 47: WendyComCommand.bluetooth_power_set:type_name -> WendyComBluetoothPowerSetParams
-	54, // 48: WendyComCommand.get_build_info:type_name -> WendyComGetBuildInfoParams
-	18, // 49: WendyComCommand.get_hosted_companion:type_name -> WendyComGetHostedCompanionParams
-	19, // 50: WendyComCommand.hosted_companion_ota_begin:type_name -> WendyComHostedCompanionOtaBeginParams
-	20, // 51: WendyComCommand.hosted_companion_ota_write:type_name -> WendyComHostedCompanionOtaWriteParams
-	21, // 52: WendyComCommand.hosted_companion_ota_end:type_name -> WendyComHostedCompanionOtaEndParams
-	7,  // 53: WendyComResponse.result:type_name -> WendyComResult
-	27, // 54: WendyComResponse.device_identity:type_name -> WendyComDeviceIdentity
-	53, // 55: WendyComResponse.device_info:type_name -> WendyComDeviceInfo
-	70, // 56: WendyComResponse.sensor_link_manifest:type_name -> wendylite.v1.SensorManifest
-	44, // 57: WendyComResponse.enrollment_challenge:type_name -> WendyComEnrollmentChallenge
-	47, // 58: WendyComResponse.sync_time:type_name -> WendyComSyncTimeResult
-	38, // 59: WendyComResponse.net_status:type_name -> WendyComNetStatus
-	41, // 60: WendyComResponse.net_topology:type_name -> WendyComNetTopologyPage
-	31, // 61: WendyComResponse.bluetooth_power:type_name -> WendyComBluetoothPowerStatus
-	55, // 62: WendyComResponse.build_info:type_name -> WendyComBuildInfo
-	22, // 63: WendyComResponse.hosted_companion:type_name -> WendyComHostedCompanionInfo
-	71, // 64: WendyComResponse.ping:type_name -> wendylite.v1.Ping
-	50, // 65: WendyComEvent.console_begin:type_name -> WendyComConsoleBegin
-	51, // 66: WendyComEvent.console_data:type_name -> WendyComConsoleData
-	52, // 67: WendyComEvent.console_end:type_name -> WendyComConsoleEnd
-	8,  // 68: WendyComChannelError.reason:type_name -> WendyComChannelErrorReason
-	61, // 69: WendyComChannelState.open:type_name -> WendyComChannelOpen
-	62, // 70: WendyComChannelState.close:type_name -> WendyComChannelClose
-	63, // 71: WendyComChannelState.error:type_name -> WendyComChannelError
-	59, // 72: WendyComService.open_channel:type_name -> WendyComOpenChannel
-	60, // 73: WendyComService.close_channel:type_name -> WendyComCloseChannel
-	64, // 74: WendyComService.channel_state:type_name -> WendyComChannelState
-	10, // 75: WendyComMessage.handshake:type_name -> WendyComHandshake
-	65, // 76: WendyComMessage.service:type_name -> WendyComService
-	56, // 77: WendyComMessage.command:type_name -> WendyComCommand
-	57, // 78: WendyComMessage.response:type_name -> WendyComResponse
-	58, // 79: WendyComMessage.event:type_name -> WendyComEvent
-	72, // 80: WendyComMessage.sensor_data:type_name -> wendylite.v1.SensorData
-	81, // [81:81] is the sub-list for method output_type
-	81, // [81:81] is the sub-list for method input_type
-	81, // [81:81] is the sub-list for extension type_name
-	81, // [81:81] is the sub-list for extension extendee
-	0,  // [0:81] is the sub-list for field type_name
+	34, // 16: WendyComNetConfig.ethernet_limits:type_name -> WendyComNetLinkLimits
+	35, // 17: WendyComNetSetParams.config:type_name -> WendyComNetConfig
+	35, // 18: WendyComNetStatus.desired:type_name -> WendyComNetConfig
+	35, // 19: WendyComNetStatus.applied:type_name -> WendyComNetConfig
+	5,  // 20: WendyComNetStatus.state:type_name -> WendyComNetState
+	38, // 21: WendyComNetTopologyPage.status:type_name -> WendyComNetStatus
+	40, // 22: WendyComNetTopologyPage.record:type_name -> WendyComNetTopologyRecord
+	6,  // 23: WendyComConsoleData.io:type_name -> WendyComConsoleIo
+	11, // 24: WendyComCommand.ping:type_name -> WendyComPingParams
+	12, // 25: WendyComCommand.reboot:type_name -> WendyComRebootParams
+	13, // 26: WendyComCommand.app_push_begin:type_name -> WendyComAppPushBeginParams
+	14, // 27: WendyComCommand.app_push_data:type_name -> WendyComAppPushDataParams
+	15, // 28: WendyComCommand.app_push_end:type_name -> WendyComAppPushEndParams
+	16, // 29: WendyComCommand.app_start:type_name -> WendyComAppStartParams
+	17, // 30: WendyComCommand.app_stop:type_name -> WendyComAppStopParams
+	26, // 31: WendyComCommand.get_device_identity:type_name -> WendyComGetDeviceIdentityParams
+	42, // 32: WendyComCommand.get_device_info:type_name -> WendyComGetDeviceInfoParams
+	48, // 33: WendyComCommand.console_attach:type_name -> WendyComConsoleAttachParams
+	49, // 34: WendyComCommand.console_detach:type_name -> WendyComConsoleDetachParams
+	23, // 35: WendyComCommand.conf_push_begin:type_name -> WendyComConfPushBeginParams
+	24, // 36: WendyComCommand.conf_push_data:type_name -> WendyComConfPushDataParams
+	25, // 37: WendyComCommand.conf_push_end:type_name -> WendyComConfPushEndParams
+	67, // 38: WendyComCommand.sensor_link_get_manifest:type_name -> wendylite.v1.GetSensorManifest
+	68, // 39: WendyComCommand.sensor_link_subscribe:type_name -> wendylite.v1.Subscribe
+	69, // 40: WendyComCommand.sensor_link_unsubscribe:type_name -> wendylite.v1.Unsubscribe
+	43, // 41: WendyComCommand.enrollment_challenge:type_name -> WendyComEnrollmentChallengeParams
+	46, // 42: WendyComCommand.sync_time:type_name -> WendyComSyncTimeParams
+	45, // 43: WendyComCommand.enrollment_reset:type_name -> WendyComEnrollmentResetParams
+	36, // 44: WendyComCommand.net_get:type_name -> WendyComNetGetParams
+	37, // 45: WendyComCommand.net_set:type_name -> WendyComNetSetParams
+	39, // 46: WendyComCommand.net_topology:type_name -> WendyComNetTopologyParams
+	32, // 47: WendyComCommand.bluetooth_power_get:type_name -> WendyComBluetoothPowerGetParams
+	33, // 48: WendyComCommand.bluetooth_power_set:type_name -> WendyComBluetoothPowerSetParams
+	54, // 49: WendyComCommand.get_build_info:type_name -> WendyComGetBuildInfoParams
+	18, // 50: WendyComCommand.get_hosted_companion:type_name -> WendyComGetHostedCompanionParams
+	19, // 51: WendyComCommand.hosted_companion_ota_begin:type_name -> WendyComHostedCompanionOtaBeginParams
+	20, // 52: WendyComCommand.hosted_companion_ota_write:type_name -> WendyComHostedCompanionOtaWriteParams
+	21, // 53: WendyComCommand.hosted_companion_ota_end:type_name -> WendyComHostedCompanionOtaEndParams
+	7,  // 54: WendyComResponse.result:type_name -> WendyComResult
+	27, // 55: WendyComResponse.device_identity:type_name -> WendyComDeviceIdentity
+	53, // 56: WendyComResponse.device_info:type_name -> WendyComDeviceInfo
+	70, // 57: WendyComResponse.sensor_link_manifest:type_name -> wendylite.v1.SensorManifest
+	44, // 58: WendyComResponse.enrollment_challenge:type_name -> WendyComEnrollmentChallenge
+	47, // 59: WendyComResponse.sync_time:type_name -> WendyComSyncTimeResult
+	38, // 60: WendyComResponse.net_status:type_name -> WendyComNetStatus
+	41, // 61: WendyComResponse.net_topology:type_name -> WendyComNetTopologyPage
+	31, // 62: WendyComResponse.bluetooth_power:type_name -> WendyComBluetoothPowerStatus
+	55, // 63: WendyComResponse.build_info:type_name -> WendyComBuildInfo
+	22, // 64: WendyComResponse.hosted_companion:type_name -> WendyComHostedCompanionInfo
+	71, // 65: WendyComResponse.ping:type_name -> wendylite.v1.Ping
+	50, // 66: WendyComEvent.console_begin:type_name -> WendyComConsoleBegin
+	51, // 67: WendyComEvent.console_data:type_name -> WendyComConsoleData
+	52, // 68: WendyComEvent.console_end:type_name -> WendyComConsoleEnd
+	8,  // 69: WendyComChannelError.reason:type_name -> WendyComChannelErrorReason
+	61, // 70: WendyComChannelState.open:type_name -> WendyComChannelOpen
+	62, // 71: WendyComChannelState.close:type_name -> WendyComChannelClose
+	63, // 72: WendyComChannelState.error:type_name -> WendyComChannelError
+	59, // 73: WendyComService.open_channel:type_name -> WendyComOpenChannel
+	60, // 74: WendyComService.close_channel:type_name -> WendyComCloseChannel
+	64, // 75: WendyComService.channel_state:type_name -> WendyComChannelState
+	10, // 76: WendyComMessage.handshake:type_name -> WendyComHandshake
+	65, // 77: WendyComMessage.service:type_name -> WendyComService
+	56, // 78: WendyComMessage.command:type_name -> WendyComCommand
+	57, // 79: WendyComMessage.response:type_name -> WendyComResponse
+	58, // 80: WendyComMessage.event:type_name -> WendyComEvent
+	72, // 81: WendyComMessage.sensor_data:type_name -> wendylite.v1.SensorData
+	82, // [82:82] is the sub-list for method output_type
+	82, // [82:82] is the sub-list for method input_type
+	82, // [82:82] is the sub-list for extension type_name
+	82, // [82:82] is the sub-list for extension extendee
+	0,  // [0:82] is the sub-list for field type_name
 }
 
 func init() { file_wendy_com_msg_proto_init() }

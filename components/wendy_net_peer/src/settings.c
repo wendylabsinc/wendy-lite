@@ -112,6 +112,8 @@ static esp_err_t resolve_limits(WendyComNetLinkLimits *requested, bool *present,
 
 static esp_err_t normalize(WendyComNetConfig *c, const WendyComNetConfig *previous, bool legacy_record)
 {
+    if (c->has_ethernet || c->has_ethernet_limits)
+        return ESP_ERR_NOT_SUPPORTED;
     if ((unsigned)c->ble_profile > WendyComBleProfile_WENDY_COM_BLE_CODED_S8 ||
         (c->ble_profile && !CODED_PROFILES_SUPPORTED))
         return ESP_ERR_NOT_SUPPORTED;
@@ -141,7 +143,7 @@ static esp_err_t normalize(WendyComNetConfig *c, const WendyComNetConfig *previo
     unsigned wifi_max = has_psram ? smaller(4, capacity) : capacity;
     WendyComNetLinkLimits wifi = pair(has_psram ? smaller(2, wifi_max) : wifi_max, wifi_max);
     WendyComNetLinkLimits ble = pair(smaller(2, ble_capacity), ble_capacity);
-    WendyComNetLinkLimits esp = pair(smaller(3, capacity), capacity);
+    WendyComNetLinkLimits esp = pair(smaller(2, capacity), smaller(3, capacity));
     if (legacy_record) {
         unsigned old_wifi = smaller(c->wifi_links ? c->wifi_links : old_capacity, old_capacity);
         unsigned old_ble = smaller(c->ble_links ? c->ble_links : ble_capacity, old_capacity);

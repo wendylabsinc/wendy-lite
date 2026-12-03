@@ -94,8 +94,9 @@ struct fixture_identity {
     uint64_t config_generation;
     uint8_t trust_hash[32], journal_trust_hash[32];
 };
+typedef struct { unsigned outgoing, max; } WendyComNetLinkLimits;
 struct peer_state {
-    struct { unsigned max_links, ble_links, wifi_links, espnow_links; struct { unsigned outgoing, max; } wifi_limits, ble_limits, espnow_limits; bool ble, infrastructure_wifi, espnow; } config;
+    struct { unsigned max_links, ble_links, wifi_links, espnow_links; WendyComNetLinkLimits wifi_limits, ble_limits, espnow_limits; bool ble, infrastructure_wifi, espnow; } config;
     struct peer_state *next, *owner;
     struct wn_selection *selection;
     struct wn_candidate candidate;
@@ -604,14 +605,14 @@ static void resource_accounting(void) {
     assert(!medium_available(root, WN_BLE));
     assert(!reclaim_victim(root, WN_BLE, false));
     struct carrier_occupancy used;
-    assert(carrier_occupancy(root, &used) && used.total == 5 && used.ble == 3);
+    assert(carrier_occupancy(root, WN_BLE, &used) && used.total == 5 && used.on_medium == 3);
     /* Released actor ownership stays charged through physical ownerRelease. */
     f.links[1].active = false;
     f.links[1].candidate_held = false;
     f.links[1].connection = NULL;
     physical.external = 2;
     physical.retiring = 1;
-    assert(carrier_occupancy(root, &used) && used.total == 5 && used.retiring);
+    assert(carrier_occupancy(root, WN_BLE, &used) && used.total == 5 && used.retiring);
     assert(!medium_available(root, WN_BLE) && !reclaim_victim(root, WN_BLE, false));
     assert_no_allocations();
     /* A known empty provider which is not ready cannot block configured LAN.
@@ -649,7 +650,7 @@ static void planner_release_and_gates(void) {
     assert(f.links[1].attachment == attachment + 1 && atomic_load(&root->active));
     assert(f.selection.candidates[probe].retry_ms == 0); /* No dial was attempted. */
     struct carrier_occupancy used;
-    assert(carrier_occupancy(root, &used) && used.total == 8 && used.retiring);
+    assert(carrier_occupancy(root, WN_BLE, &used) && used.total == 8 && used.retiring);
     for (unsigned i = 0; i < 3; i++) {
         clock_us += 6000000;
         f.selection.candidates[probe].seen_ms = clock_us / 1000;
@@ -675,7 +676,7 @@ static void planner_release_and_gates(void) {
     f.selection.candidates[probe].passive = true;
     int changed = hint(&f, 1, peer_b, WN_LAN, 128);
     assert(candidate_class(root, &f.selection.candidates[changed]) == 0);
-    assert(carrier_occupancy(root, &used) && used.total == 8 && used.retiring);
+    assert(carrier_occupancy(root, WN_BLE, &used) && used.total == 8 && used.retiring);
     assert(plan_additional_candidate(root, clock_us / 1000, true) == -1 && !retired);
     assert(!f.links[1].failed && !f.links[1].tls_state.cancel);
     assert_no_allocations();
@@ -1518,7 +1519,7 @@ static void last_slot_recovery_starts_finite_deadline(void) {
     physical = (struct wble_mesh_capacity){.external = 1, .retiring = 0,
                                          .physical_ready = true, .physical_free = 1};
     struct carrier_occupancy used;
-    assert(carrier_occupancy(root, &used) && used.total == root->config.max_links && !used.releasing);
+    assert(carrier_occupancy(root, WN_BLE, &used) && used.total == root->config.max_links && !used.releasing);
     assert(!candidate_room(root, WN_BLE));
     maintain_incoming_demand(root, clock_us);
     assert(!root->incoming_probe_waiting);
@@ -1684,20 +1685,42 @@ static void wifi_link_limits(void) {
     }
 }
 #endif
-static void espnow_outgoing_limit(void) {
+static void espnow_directional_limits(void) {
     struct fixture f;
     struct peer_state *root = reset(&f);
     root->config.espnow = true;
-    root->config.espnow_links = root->config.espnow_limits.outgoing = WENDY_NET_NON_TRANSIT ? 1 : 3;
+    root->config.espnow_limits.outgoing = WENDY_NET_NON_TRANSIT ? 1 : 2;
+    root->config.espnow_limits.max = WENDY_NET_NON_TRANSIT ? 1 : 3;
     assert(outgoing_available(root, WN_ESPNOW));
-    for (unsigned i = 0; i < root->config.espnow_links; i++) {
+    for (unsigned i = 0; i < root->config.espnow_limits.outgoing; i++) {
         f.links[i].candidate.medium = WN_ESPNOW;
         f.links[i].setup_waiting = true;
-        assert(outgoing_available(root, WN_ESPNOW) == (i + 1 < root->config.espnow_links));
+        assert(outgoing_available(root, WN_ESPNOW) == (i + 1 < root->config.espnow_limits.outgoing));
     }
+    assert(medium_available(root, WN_ESPNOW) == !WENDY_NET_NON_TRANSIT);
+#if !WENDY_NET_NON_TRANSIT
+    f.links[2].candidate.medium = WN_ESPNOW;
+    f.links[2].setup_server = f.links[2].setup_waiting = true;
+    assert(!medium_available(root, WN_ESPNOW) && medium_available(root, WN_LAN));
+#endif
     f.links[0].setup_server = true;
     assert(outgoing_available(root, WN_ESPNOW));
-    assert(medium_available(root, WN_ESPNOW) == !WENDY_NET_NON_TRANSIT);
+    assert(!medium_available(root, WN_ESPNOW));
+}
+
+static void unconfigured_medium(void) {
+    struct fixture f;
+    struct peer_state *root = reset(&f);
+    enum wn_medium other = (enum wn_medium)250;
+    assert(!medium_available(root, other) && !outgoing_available(root, other));
+    assert(!medium_available(root, WN_NAN));
+#if !WENDY_NET_NON_TRANSIT
+    f.links[0].candidate.medium = other;
+    f.links[0].setup_waiting = true;
+    struct carrier_occupancy used;
+    assert(carrier_occupancy(root, other, &used) && used.total == 1 && used.on_medium == 1 && used.outgoing == 1);
+    assert(carrier_occupancy(root, WN_LAN, &used) && used.total == 1 && used.on_medium == 0 && used.outgoing == 0);
+#endif
 }
 int main(void) {
     assert(wendy_net_runtime_memory_open());
@@ -1735,7 +1758,8 @@ int main(void) {
 #if !WENDY_NET_NON_TRANSIT
     wifi_link_limits();
 #endif
-    espnow_outgoing_limit();
+    espnow_directional_limits();
+    unconfigured_medium();
     if (WENDY_NET_NON_TRANSIT) constrained();
 #if !WENDY_NET_NON_TRANSIT
     else {
@@ -1769,7 +1793,7 @@ int main(void) {
 '''
 
 ble_header = (root.parent / 'wendy_ble/include/wendy_ble_mesh.h').read_text()
-common_names = ('node_root', 'ble_address', 'clock_idle', 'slot_free', 'capacity_available', 'outgoing_limit', 'outgoing_available', 'medium_available',
+common_names = ('node_root', 'ble_address', 'clock_idle', 'slot_free', 'capacity_available', 'medium_limits', 'outgoing_available', 'medium_available',
                 'same_peer', 'candidate_used', 'additional_candidate')
 with tempfile.TemporaryDirectory() as tmp:
     p = Path(tmp)
@@ -1785,7 +1809,7 @@ with tempfile.TemporaryDirectory() as tmp:
             # Definitions retain their real call graph instead of a copied policy.
             names = ['node_root', 'release_candidate', 'previously_authenticated_peer',
                      'ble_address', 'clock_idle', 'slot_free', 'incoming_demand_active',
-                     'carrier_occupancy', 'capacity_available', 'outgoing_limit', 'outgoing_available',
+                     'carrier_occupancy', 'capacity_available', 'medium_limits', 'outgoing_available',
                      'medium_available', 'same_peer', 'peer_has_working_carrier',
                      'incoming_opportunity_reserved', 'promote_bound_device_aliases',
                      'commit_carrier', 'admit_link',

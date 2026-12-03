@@ -132,6 +132,14 @@ int main(void)
         assert(migrated.infrastructure_wifi && !migrated.ble && migrated.has_wifi_limits);
         assert(migrated.wifi_limits.outgoing == 2 && migrated.wifi_limits.max == 2);
     }
+    legacy.links = 8;
+    legacy_key = "config3";
+    WendyComNetConfig migrated;
+    assert(load_saved(&migrated) == ESP_OK);
+    assert(migrated.espnow_limits.outgoing == 3 && migrated.espnow_limits.max == 8);
+    legacy.flags |= 1u << 12; /* A saved outgoing limit of one. */
+    assert(load_saved(&migrated) == ESP_OK);
+    assert(migrated.espnow_limits.outgoing == 1 && migrated.espnow_limits.max == 8);
     legacy_key = NULL;
 #endif
     bool boot_ble_selected, boot_wifi_selected;
@@ -142,6 +150,19 @@ int main(void)
     uint32_t token = 999;
     assert(delegate->get(&status) == WendyComResult_WENDY_COM_RESULT_OK);
     assert(status.desired.enabled && status.desired.infrastructure_wifi == !!CONFIG_WENDY_WIFI_ENABLED);
+    assert(!status.desired.espnow && status.desired.has_espnow_limits == wn_espnow_supported());
+    if (status.desired.has_espnow_limits) {
+        assert(status.desired.espnow_limits.outgoing == (WENDY_NET_NON_TRANSIT ? 1 : 2));
+        assert(status.desired.espnow_limits.max == (WENDY_NET_NON_TRANSIT ? 1 : 3));
+    }
+    assert(!status.desired.has_ethernet && !status.desired.has_ethernet_limits);
+    WendyComNetConfig ethernet = status.desired;
+    ethernet.has_ethernet_limits = true;
+    ethernet.ethernet_limits = pair(1, 1);
+    assert(delegate->set(&ethernet, &status, &token) == WendyComResult_WENDY_COM_RESULT_BAD_STATE && !writes);
+    ethernet.has_ethernet_limits = false;
+    ethernet.has_ethernet = ethernet.ethernet = true;
+    assert(delegate->set(&ethernet, &status, &token) == WendyComResult_WENDY_COM_RESULT_BAD_STATE && !writes);
     assert(status.desired.ble ==
            !!(CONFIG_WENDY_NET_BLE && (!WENDY_NET_NON_TRANSIT || !CONFIG_WENDY_WIFI_ENABLED)));
     assert(boot_ble_selected == status.desired.ble && boot_wifi_selected == !!CONFIG_WENDY_WIFI_ENABLED);
@@ -331,12 +352,14 @@ int main(void)
 #if CONFIG_WENDY_WIFI_ENABLED && !WENDY_NET_NON_TRANSIT
     config = wn_settings_get();
     config.wifi_limits = pair(0, 3);
+    config.espnow_limits = pair(3, 8);
     assert(delegate->set(&config, &status, &token) == WendyComResult_WENDY_COM_RESULT_OK && token);
     applied(token, true);
     loaded = false;
     assert(wn_settings_init() == ESP_OK);
     config = wn_settings_get();
     assert(config.wifi_limits.outgoing == 0 && config.wifi_limits.max == 3);
+    assert(config.espnow_limits.outgoing == 3 && config.espnow_limits.max == 8);
     config.has_wifi_limits = false; /* Old client, unrelated edit. */
     config.enabled = false;
     assert(delegate->set(&config, &status, &token) == WendyComResult_WENDY_COM_RESULT_OK);
