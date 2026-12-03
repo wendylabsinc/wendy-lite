@@ -158,8 +158,8 @@ jobs:
               assert not config.get("LWIP_IPV6_FORWARD")
               assert config["BT_NIMBLE_L2CAP_COC_MAX_NUM"] >= (3 if os.environ["BOARD_CFG"] == "esp32c6_net" else 4)
               assert config["BT_NIMBLE_MSYS_1_BLOCK_SIZE"] >= 248
-          if os.environ["BOARD_CFG"] == "seeed_xiao_esp32s3_native":
-              assert config["LWIP_MAX_SOCKETS"] >= 24, "XIAO needs sockets for peers and LAN management"
+          if config.get("SPIRAM"):
+              assert config["LWIP_MAX_SOCKETS"] >= 24, "PSRAM firmware needs at least 24 lwIP sockets"
           if os.environ["BOARD_CFG"] in {"dfr1172_firebeetle_native", "waveshare_lcd_4b_native"}:
               for option in ("SPIRAM", "SPIRAM_USE_MALLOC", "MBEDTLS_CUSTOM_MEM_ALLOC",
                              "ESP_HOSTED_ENABLE_BT_NIMBLE", "ESP_HOSTED_NIMBLE_HCI_VHCI",
