@@ -64,3 +64,15 @@ foreach(scenario manifest_camera_only camera_frame_lifetime stream_begin_failure
     add_test(NAME firebeetle_${scenario} COMMAND firebeetle_sender_test ${scenario})
     set_tests_properties(firebeetle_${scenario} PROPERTIES TIMEOUT 5)
 endforeach()
+
+add_executable(firebeetle_imx219_sender_test sensor_link_test.c
+    ../src/wendy_sensor_link.c ../src/cam_loop.c)
+target_include_directories(firebeetle_imx219_sender_test PRIVATE stubs ../include ../src
+    ../../wendy_native_api/include ../../wendy_com/include ../../nanopb)
+target_compile_definitions(firebeetle_imx219_sender_test PRIVATE
+    CONFIG_WENDY_SENSOR_LINK_FIREBEETLE_P4=1 CONFIG_WENDY_FIREBEETLE_CAMERA_IMX219=1)
+target_compile_options(firebeetle_imx219_sender_test PRIVATE -UNDEBUG -Wall -Wextra -Werror -Wno-unused-parameter)
+foreach(scenario manifest_camera_only camera_frame_lifetime stream_begin_failure stats_capture_failure)
+    add_test(NAME firebeetle_imx219_${scenario} COMMAND firebeetle_imx219_sender_test ${scenario})
+    set_tests_properties(firebeetle_imx219_${scenario} PROPERTIES TIMEOUT 5)
+endforeach()

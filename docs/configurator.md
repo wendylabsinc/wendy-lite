@@ -171,6 +171,9 @@ attributes:
     type: boolean
   sensor_link_av:
     type: boolean
+  csi_camera:
+    type: string
+    enum: [none, ov5647, imx219]
   cloud_tunnel:
     type: boolean
   chain_algorithm:

@@ -32,11 +32,18 @@ menu "Wendy SensorLink"
             streams can run concurrently. Requires PSRAM and the Mosaico
             BSP. A missing camera does not prevent microphone streaming.
     config WENDY_SENSOR_LINK_FIREBEETLE_P4
-        bool "Bundle FireBeetle P4 OV5647 CSI camera"
+        bool "Bundle FireBeetle P4 CSI camera"
         default n
         depends on IDF_TARGET_ESP32P4 && !WENDY_CORE_WASM_APP_SUPPORT
         help
-            Expose the DFR1172 CSI connector's OV5647 camera over SensorLink.
+            Expose the DFR1172 CSI camera over SensorLink (OV5647 by default).
             Uses GPIO7/8 for SCCB, PSRAM capture buffers and hardware JPEG.
             Camera only: does not claim the microphone or thermal sensors.
+    config WENDY_FIREBEETLE_CAMERA_IMX219
+        bool "Use IMX219 (Pi Camera V2) instead of OV5647"
+        default n
+        depends on WENDY_SENSOR_LINK_FIREBEETLE_P4
+        help
+            Select the IMX219 RAW10 mode at 1632x1232. Requires the IMX
+            sensor component and its ISP tuning configuration.
 endmenu

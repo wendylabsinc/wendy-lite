@@ -104,7 +104,7 @@
   new_conf: { board: dfr1172_firebeetle_2, app_type: native, sensor_link_av: false, cloud_tunnel: true, chain_algorithm: ml_dsa }
 # OV5647 camera over SensorLink (sensor_link_av forces a native app).
 - old_conf: dfr1172_firebeetle_camera
-  new_conf: { board: dfr1172_firebeetle_2, sensor_link_av: true, cloud_tunnel: true, chain_algorithm: ml_dsa }
+  new_conf: { board: dfr1172_firebeetle_2, sensor_link_av: true, csi_camera: ov5647, cloud_tunnel: true, chain_algorithm: ml_dsa }
 - old_conf: waveshare_lcd_4b
   new_conf: { board: waveshare_esp32p4_lcd_4b, app_type: wasm, cloud_tunnel: true, chain_algorithm: ml_dsa }
 - old_conf: waveshare_lcd_4b_native

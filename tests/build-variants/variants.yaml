@@ -91,7 +91,8 @@ variants:
   # above, with sensor_link_av=true (a rule then sets app_type=native). The
   # Korvo-1 always has them (board rule), and also has the display: the
   # ESP32-S31 variant above, on the Korvo-1. The FireBeetle 2 has the camera
-  # only (OV5647 on MIPI-CSI); its board rule turns Wendy Net on.
+  # only, on MIPI-CSI: one variant for each camera module (csi_camera). Its
+  # board rule turns Wendy Net on.
 
   - combination: board=seeed_xiao wendy_net=true sensor_link_av=true cloud_tunnel=true chain_algorithm=ml_dsa
     chip: esp32s3
@@ -100,7 +101,14 @@ variants:
     tested: true
     aliases: []
 
-  - combination: board=dfr1172_firebeetle_2 sensor_link_av=true cloud_tunnel=true chain_algorithm=ml_dsa
+  - combination: board=dfr1172_firebeetle_2 sensor_link_av=true csi_camera=ov5647 cloud_tunnel=true chain_algorithm=ml_dsa
+    chip: esp32p4
+    idf_version: "6.0.3"
+    idf_preview: false
+    tested: true
+    aliases: []
+
+  - combination: board=dfr1172_firebeetle_2 sensor_link_av=true csi_camera=imx219 cloud_tunnel=true chain_algorithm=ml_dsa
     chip: esp32p4
     idf_version: "6.0.3"
     idf_preview: false
