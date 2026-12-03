@@ -1074,14 +1074,18 @@ bool wble_mesh_capacity_snapshot(struct wble_mesh_capacity *out)
             bool released = atomic_load_explicit(&p->release_requested, memory_order_acquire);
             /* release_requested bridges the actor's relinquished pointer and
              * the host changing owned/closing on its next existing turn. */
-            if (p->peer.psm != WBLE_MESH_TIME_PSM && (!p->owned || released))
+            if (p->peer.psm != WBLE_MESH_TIME_PSM && (!p->owned || released)) {
                 snapshot.external++;
+                snapshot.external_outgoing += !p->peer.server;
+            }
             if (released || p->closing || p->disconnecting || p->gap_terminating ||
                 (p->gap_owned && !p->stack))
                 snapshot.retiring++;
         }
-        if (dialing && dial_psm != WBLE_MESH_TIME_PSM)
+        if (dialing && dial_psm != WBLE_MESH_TIME_PSM) {
             snapshot.external++;
+            snapshot.external_outgoing++;
+        }
         for (unsigned i = 0; i < MYNEWT_VAL(BLE_MAX_CONNECTIONS); i++) {
             if (!stopping_acls[i].used)
                 continue;
@@ -1093,8 +1097,10 @@ bool wble_mesh_capacity_snapshot(struct wble_mesh_capacity *out)
                 }
             /* Only mesh-created, unclaimed ACLs enter this table. Shared
              * management ACLs never do. Retain the claim after pipe removal. */
-            if (!represented)
+            if (!represented) {
                 snapshot.external++;
+                snapshot.external_outgoing++;
+            }
             snapshot.retiring++;
         }
         unsigned occupied = count() + (dialing ? 1 : 0);

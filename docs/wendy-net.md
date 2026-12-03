@@ -73,16 +73,22 @@ For a C5 with both transports enabled:
 ```sh
 wendy --device wendy-lite:PORT device wendy-net configure \
   --participate=true --ble=true --infrastructure-wifi=true --nan=false \
-  --ble-links=3 --wifi-links=3 --max-links=6
+  --ble-outgoing-links=2 --ble-max-links=3 --wifi-outgoing-links=2 --wifi-max-links=3
 wendy --device wendy-lite:PORT device wendy-net status
 ```
+
+Outgoing counts locally initiated links, including setup. Max counts incoming
+and outgoing links together. Fresh PSRAM devices default to 2 outgoing Wi-Fi
+links and 4 total, within the board's slot capacity. A saved Wi-Fi limit of 2
+upgrades to 2 outgoing and 2 total. Set outgoing to 0 for incoming-only
+participation. Each carrier also shares the board's finite mesh slot pool.
 
 For a C6 using Wi-Fi:
 
 ```sh
 wendy --device wendy-lite:PORT device wendy-net configure \
   --participate=true --ble=false --infrastructure-wifi=true --nan=false \
-  --wifi-links=1 --max-links=1
+  --wifi-outgoing-links=1 --wifi-max-links=1
 ```
 
 To select BLE instead, set `--ble=true --infrastructure-wifi=false`. C6 enforces
@@ -111,9 +117,8 @@ wendy --device wendy-lite:PORT device wendy-net configure \
 
 On the standalone C6, also set `--ble=false --infrastructure-wifi=false` in
 the same command. Its one-connection total still applies. On PSRAM profiles,
-`--espnow-links` limits locally initiated ESP-NOW links to at most three.
-Incoming and outgoing links share the existing `--max-links` budget with BLE
-and infrastructure Wi-Fi. Use `--espnow=false` to disable the carrier.
+`--espnow-outgoing-links` defaults to three and `--espnow-max-links` defaults
+to the board's mesh slot capacity. Use `--espnow=false` to disable the carrier.
 
 Set `--espnow-rate` to `1`, `2`, `6`, `12`, or `24` Mbit/s to cap the preferred
 unicast PHY rate. The default is `12`. Discovery and initial connection setup

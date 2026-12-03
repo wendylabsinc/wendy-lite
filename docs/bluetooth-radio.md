@@ -12,7 +12,7 @@ support. For example, replace `PORT` with the device's serial port:
 ```sh
 wendy --device wendy-lite:PORT device wendy-net configure \
   --participate=true --ble-mode=coded-s8 --infrastructure-wifi=false \
-  --nan=false --max-links=1 --ble-links=1
+  --nan=false --ble-outgoing-links=1 --ble-max-links=1
 wendy --device wendy-lite:PORT device wendy-net status
 ```
 

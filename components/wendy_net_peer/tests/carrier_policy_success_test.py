@@ -95,7 +95,7 @@ struct fixture_identity {
     uint8_t trust_hash[32], journal_trust_hash[32];
 };
 struct peer_state {
-    struct { unsigned max_links, ble_links, wifi_links, espnow_links; bool ble, infrastructure_wifi, espnow; } config;
+    struct { unsigned max_links, ble_links, wifi_links, espnow_links; struct { unsigned outgoing, max; } wifi_limits, ble_limits, espnow_limits; bool ble, infrastructure_wifi, espnow; } config;
     struct peer_state *next, *owner;
     struct wn_selection *selection;
     struct wn_candidate candidate;
@@ -326,8 +326,11 @@ static struct peer_state *reset(struct fixture *f) {
         if (i + 1 < count) f->links[i].next = &f->links[i + 1];
     }
     f->links[0].config.max_links = count;
-    f->links[0].config.ble_links = WENDY_NET_NON_TRANSIT ? 1 : 3;
-    f->links[0].config.wifi_links = count;
+    f->links[0].config.ble_limits.max = WENDY_NET_NON_TRANSIT ? 1 : 3;
+    f->links[0].config.wifi_limits.max = count;
+    f->links[0].config.wifi_limits.outgoing = count;
+    f->links[0].config.ble_limits.outgoing = count;
+    f->links[0].config.espnow_limits.max = count;
     f->links[0].config.ble = true;
     f->links[0].config.infrastructure_wifi = !WENDY_NET_NON_TRANSIT;
     f->links[0].clock_ready = true;
@@ -448,7 +451,7 @@ static void priority_and_aliases(void) {
     assert(!candidate_used(root, &alias));
     own(&f, 1, peer_a, WN_LAN, 128, true);
     assert(atomic_load(&f.links[0].active) && atomic_load(&f.links[1].active));
-    assert(!reclaim_victim(root, WN_BLE)); /* Spare capacity retains standby. */
+    assert(!reclaim_victim(root, WN_BLE, false)); /* Spare capacity retains standby. */
     struct wn_candidate standby = {.medium = WN_BLE, .cost = 8192};
     strcpy(standby.device, peer_a);
     assert(candidate_class(root, &standby) == 2);
@@ -502,85 +505,85 @@ static void reclaim_boundaries(void) {
     struct peer_state *root = &f.links[0], *victim = &f.links[1];
     int probe = hint(&f, 0, NULL, WN_BLE, 8192);
     assert(candidate_class(root, &f.selection.candidates[probe]) == 0);
-    assert(reclaim_victim(root, WN_BLE) == victim);
+    assert(reclaim_victim(root, WN_BLE, false) == victim);
     assert(ble_discovery_available(root));
     /* A ready peer /128 on the survivor does not prove that the slower victim
      * is idle: a selected installed transit route still requires that owner. */
     assert(wnrs_peer_forwarding_ready(root->router, clock_us));
     f.routes[1].selected_routes = true;
-    assert(!reclaim_victim(root, WN_BLE));
+    assert(!reclaim_victim(root, WN_BLE, false));
     assert(plan_additional_candidate(root, clock_us / 1000, true) == -1 && !retired);
     f.routes[1].selected_routes = false;
-    assert(reclaim_victim(root, WN_BLE) == victim);
+    assert(reclaim_victim(root, WN_BLE, false) == victim);
     /* Every condition is checked on the current owner on each actor turn. */
     victim->tls_state.lent = true;
-    assert(!reclaim_victim(root, WN_BLE));
+    assert(!reclaim_victim(root, WN_BLE, false));
     victim->tls_state.lent = false;
     f.connections[1].borrowed = true;
-    assert(!reclaim_victim(root, WN_BLE));
+    assert(!reclaim_victim(root, WN_BLE, false));
     f.routes[0].forwarding_until = clock_us;
     f.connections[1].borrowed = false;
     assert(plan_additional_candidate(root, clock_us / 1000, true) == -1);
     assert(!retired && !victim->tls_state.cancel && !victim->failed);
     f.routes[0].forwarding_until = clock_us + 100000000;
     victim->tls_state.cancel = true;
-    assert(!reclaim_victim(root, WN_BLE));
+    assert(!reclaim_victim(root, WN_BLE, false));
     victim->tls_state.cancel = false;
     victim->failed = true;
-    assert(!reclaim_victim(root, WN_BLE));
+    assert(!reclaim_victim(root, WN_BLE, false));
     victim->failed = false;
     f.routes[0].forwarding_until = clock_us;
-    assert(!reclaim_victim(root, WN_BLE));
+    assert(!reclaim_victim(root, WN_BLE, false));
     f.routes[0].forwarding_until = clock_us + 100000000;
     root->identity_until = clock_us;
-    assert(!reclaim_victim(root, WN_BLE));
+    assert(!reclaim_victim(root, WN_BLE, false));
     root->identity_until = clock_us + 100000000;
     root->tls_state.cancel = true;
-    assert(!reclaim_victim(root, WN_BLE));
+    assert(!reclaim_victim(root, WN_BLE, false));
     root->tls_state.cancel = false;
     root->failed = true;
-    assert(!reclaim_victim(root, WN_BLE));
+    assert(!reclaim_victim(root, WN_BLE, false));
     root->failed = false;
     f.connections[0].borrowed = true;
-    assert(!reclaim_victim(root, WN_BLE));
+    assert(!reclaim_victim(root, WN_BLE, false));
     f.connections[0].borrowed = false;
     root->tls_state.lent = true;
-    assert(!reclaim_victim(root, WN_BLE));
+    assert(!reclaim_victim(root, WN_BLE, false));
     root->tls_state.lent = false;
     f.links[7].setup_waiting = true;
-    assert(!reclaim_victim(root, WN_BLE));
+    assert(!reclaim_victim(root, WN_BLE, false));
     f.links[7].setup_waiting = false;
     f.links[7].active = false;
     f.links[7].clock.phase = CLOCK_RUNNING;
-    assert(!reclaim_victim(root, WN_BLE));
+    assert(!reclaim_victim(root, WN_BLE, false));
     f.links[7].active = true;
     f.links[7].clock.phase = CLOCK_EMPTY;
     snapshot_ok = false;
-    assert(!reclaim_victim(root, WN_BLE));
+    assert(!reclaim_victim(root, WN_BLE, false));
     snapshot_ok = true;
     physical.physical_ready = false;
-    assert(reclaim_victim(root, WN_BLE) == victim);
+    assert(reclaim_victim(root, WN_BLE, false) == victim);
     physical.physical_ready = true;
     physical.retiring = 1;
-    assert(!reclaim_victim(root, WN_BLE));
+    assert(!reclaim_victim(root, WN_BLE, false));
     physical.retiring = 0;
     const struct operator_peer op = {.principal = "tenant/operator/Alice"};
     root->operator_peer = victim->operator_peer = &op;
     root->operator_instance[0] = 1;
     victim->operator_instance[0] = 2;
-    assert(!reclaim_victim(root, WN_BLE));
+    assert(!reclaim_victim(root, WN_BLE, false));
     victim->operator_instance[0] = 1;
-    assert(reclaim_victim(root, WN_BLE) == victim);
+    assert(reclaim_victim(root, WN_BLE, false) == victim);
     root->operator_peer = victim->operator_peer = NULL;
     /* A later incarnation at the same slot with a different peer is no victim.
      * With every owner now a sole route, unconnected probes defer unchanged. */
     victim->attachment++;
     strcpy(victim->authenticated_peer, peer_c);
-    assert(!reclaim_victim(root, WN_BLE));
+    assert(!reclaim_victim(root, WN_BLE, false));
     assert(additional_candidate(root, clock_us / 1000, true) == -1);
     assert(plan_additional_candidate(root, clock_us / 1000, true) == -1 && !retired);
     strcpy(victim->authenticated_peer, peer_a);
-    assert(reclaim_victim(root, WN_BLE) == victim);
+    assert(reclaim_victim(root, WN_BLE, false) == victim);
     assert(!retired);
     assert_no_allocations();
 }
@@ -594,12 +597,12 @@ static void resource_accounting(void) {
     own(&f, 3, peer_c, WN_BLE, 8192, true);
     assert(!medium_available(root, WN_BLE));
     assert(medium_available(root, WN_LAN));
-    assert(reclaim_victim(root, WN_BLE) == &f.links[1]);
+    assert(reclaim_victim(root, WN_BLE, false) == &f.links[1]);
     /* A LAN-only redundant owner cannot satisfy the separate BLE ceiling. */
     f.links[1].candidate.medium = WN_LAN;
     physical.external = 1;
     assert(!medium_available(root, WN_BLE));
-    assert(!reclaim_victim(root, WN_BLE));
+    assert(!reclaim_victim(root, WN_BLE, false));
     struct carrier_occupancy used;
     assert(carrier_occupancy(root, &used) && used.total == 5 && used.ble == 3);
     /* Released actor ownership stays charged through physical ownerRelease. */
@@ -609,7 +612,7 @@ static void resource_accounting(void) {
     physical.external = 2;
     physical.retiring = 1;
     assert(carrier_occupancy(root, &used) && used.total == 5 && used.retiring);
-    assert(!medium_available(root, WN_BLE) && !reclaim_victim(root, WN_BLE));
+    assert(!medium_available(root, WN_BLE) && !reclaim_victim(root, WN_BLE, false));
     assert_no_allocations();
     /* A known empty provider which is not ready cannot block configured LAN.
      * It also cannot justify dropping LAN to manufacture a BLE radio slot. */
@@ -619,7 +622,7 @@ static void resource_accounting(void) {
     physical.physical_ready = false;
     assert(candidate_room(root, WN_LAN));
     assert(!candidate_room(root, WN_BLE));
-    assert(!reclaim_victim(root, WN_BLE));
+    assert(!reclaim_victim(root, WN_BLE, false));
     snapshot_ok = false;
     assert(!candidate_room(root, WN_LAN));
     assert_no_allocations();
@@ -985,12 +988,12 @@ static void any_selected_survivor(void) {
     f.routes[1].forwarding_until = clock_us + 100000000;
     f.routes[1].selected_routes = true;
     assert(root->candidate.cost < selected_ble->candidate.cost);
-    assert(reclaim_victim(root, WN_LAN) == root);
+    assert(reclaim_victim(root, WN_LAN, false) == root);
     f.routes[0].selected_routes = true;
-    assert(!reclaim_victim(root, WN_LAN));
+    assert(!reclaim_victim(root, WN_LAN, false));
     f.routes[0].selected_routes = false;
     selected_ble->candidate.cost = root->candidate.cost;
-    assert(reclaim_victim(root, WN_LAN) == root); /* Equal-cost other medium. */
+    assert(reclaim_victim(root, WN_LAN, false) == root); /* Equal-cost other medium. */
     selected_ble->candidate.cost = 8192;
     int newcomer = hint(&f, 0, peer_b, WN_LAN, 128);
     assert(plan_additional_candidate(root, clock_us / 1000, true) == newcomer);
@@ -1096,10 +1099,10 @@ static void reserve_last_opportunity(void) {
     root->incoming_probe_until_us = clock_us + INT64_C(1000) * WN_CANDIDATE_FAILURE_PENALTY_MS;
     until = root->incoming_probe_until_us;
     upgrade = hint(&f, 0, peer_a, WN_BLE, 8192);
-    root->config.ble_links = 1;
+    root->config.ble_limits.max = 1;
     assert(incoming_opportunity_reserved(root, WN_BLE, false, false));
     assert(additional_candidate(root, clock_us / 1000, true) == -1);
-    root->config.ble_links = 2;
+    root->config.ble_limits.max = 2;
     physical.physical_free = 2; /* One time-only pipe occupies the third unit. */
     assert(!incoming_opportunity_reserved(root, WN_BLE, false, false));
     assert(plan_additional_candidate(root, clock_us / 1000, true) == upgrade);
@@ -1657,19 +1660,43 @@ static void bound_alias_promotion_boundaries(void) {
     assert_no_allocations();
 }
 #endif
+#if !WENDY_NET_NON_TRANSIT
+static void wifi_link_limits(void) {
+    for (unsigned first_incoming = 0; first_incoming < 2; first_incoming++) {
+        struct fixture f;
+        struct peer_state *root = reset(&f);
+        root->config.wifi_limits.outgoing = 2;
+        root->config.wifi_limits.max = 3;
+        for (unsigned i = 0; i < 3; i++) {
+            bool incoming = i == (first_incoming ? 0u : 2u);
+            assert(medium_available(root, WN_LAN));
+            assert(candidate_room(root, WN_LAN) == (first_incoming || i < 2));
+            f.links[i].candidate.medium = WN_LAN;
+            f.links[i].setup_server = incoming;
+            f.links[i].setup_waiting = true;
+        }
+        assert(!medium_available(root, WN_LAN) && !candidate_room(root, WN_LAN));
+        assert(medium_available(root, WN_BLE));
+        f.links[first_incoming ? 1 : 0].setup_waiting = false;
+        assert(candidate_room(root, WN_LAN));
+        root->config.wifi_limits.outgoing = 0;
+        assert(!candidate_room(root, WN_LAN) && medium_available(root, WN_LAN));
+    }
+}
+#endif
 static void espnow_outgoing_limit(void) {
     struct fixture f;
     struct peer_state *root = reset(&f);
     root->config.espnow = true;
-    root->config.espnow_links = WENDY_NET_NON_TRANSIT ? 1 : 3;
-    assert(espnow_outgoing_available(root));
+    root->config.espnow_links = root->config.espnow_limits.outgoing = WENDY_NET_NON_TRANSIT ? 1 : 3;
+    assert(outgoing_available(root, WN_ESPNOW));
     for (unsigned i = 0; i < root->config.espnow_links; i++) {
         f.links[i].candidate.medium = WN_ESPNOW;
         f.links[i].setup_waiting = true;
-        assert(espnow_outgoing_available(root) == (i + 1 < root->config.espnow_links));
+        assert(outgoing_available(root, WN_ESPNOW) == (i + 1 < root->config.espnow_links));
     }
     f.links[0].setup_server = true;
-    assert(espnow_outgoing_available(root));
+    assert(outgoing_available(root, WN_ESPNOW));
     assert(medium_available(root, WN_ESPNOW) == !WENDY_NET_NON_TRANSIT);
 }
 int main(void) {
@@ -1705,6 +1732,9 @@ int main(void) {
     (void)peer_b;
     (void)peer_c;
     (void)full_redundant;
+#if !WENDY_NET_NON_TRANSIT
+    wifi_link_limits();
+#endif
     espnow_outgoing_limit();
     if (WENDY_NET_NON_TRANSIT) constrained();
 #if !WENDY_NET_NON_TRANSIT
@@ -1739,8 +1769,8 @@ int main(void) {
 '''
 
 ble_header = (root.parent / 'wendy_ble/include/wendy_ble_mesh.h').read_text()
-common_names = ('node_root', 'ble_address', 'clock_idle', 'slot_free', 'capacity_available', 'medium_available',
-                'same_peer', 'candidate_used', 'espnow_outgoing_available', 'additional_candidate')
+common_names = ('node_root', 'ble_address', 'clock_idle', 'slot_free', 'capacity_available', 'outgoing_limit', 'outgoing_available', 'medium_available',
+                'same_peer', 'candidate_used', 'additional_candidate')
 with tempfile.TemporaryDirectory() as tmp:
     p = Path(tmp)
     for constrained_profile in (0, 1):
@@ -1755,13 +1785,13 @@ with tempfile.TemporaryDirectory() as tmp:
             # Definitions retain their real call graph instead of a copied policy.
             names = ['node_root', 'release_candidate', 'previously_authenticated_peer',
                      'ble_address', 'clock_idle', 'slot_free', 'incoming_demand_active',
-                     'carrier_occupancy', 'capacity_available',
+                     'carrier_occupancy', 'capacity_available', 'outgoing_limit', 'outgoing_available',
                      'medium_available', 'same_peer', 'peer_has_working_carrier',
                      'incoming_opportunity_reserved', 'promote_bound_device_aliases',
                      'commit_carrier', 'admit_link',
                      'candidate_used', 'candidate_class',
                      'reclaimable_carrier', 'reclaim_victim', 'candidate_room', 'ble_discovery_available',
-                     'espnow_outgoing_available', 'additional_candidate', 'setup_room', 'setup_capacity_available',
+                     'additional_candidate', 'setup_room', 'setup_capacity_available',
                      'plan_additional_candidate', 'incoming_standby_hint', 'maintain_incoming_demand',
                      'reclaim_for_incoming_probe', 'ble_admission_available', 'ble_probe_available',
                      'allocate_carrier_channel', 'begin_setup', 'update_ble']

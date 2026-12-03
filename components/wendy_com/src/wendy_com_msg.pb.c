@@ -81,6 +81,9 @@ PB_BIND(WendyComBluetoothPowerGetParams, WendyComBluetoothPowerGetParams, AUTO)
 PB_BIND(WendyComBluetoothPowerSetParams, WendyComBluetoothPowerSetParams, AUTO)
 
 
+PB_BIND(WendyComNetLinkLimits, WendyComNetLinkLimits, AUTO)
+
+
 PB_BIND(WendyComNetConfig, WendyComNetConfig, AUTO)
 
 
@@ -90,7 +93,7 @@ PB_BIND(WendyComNetGetParams, WendyComNetGetParams, AUTO)
 PB_BIND(WendyComNetSetParams, WendyComNetSetParams, AUTO)
 
 
-PB_BIND(WendyComNetStatus, WendyComNetStatus, AUTO)
+PB_BIND(WendyComNetStatus, WendyComNetStatus, 2)
 
 
 PB_BIND(WendyComNetTopologyParams, WendyComNetTopologyParams, AUTO)

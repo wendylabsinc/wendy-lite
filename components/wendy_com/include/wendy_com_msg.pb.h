@@ -249,11 +249,20 @@ typedef struct _WendyComBluetoothPowerSetParams {
     WendyComBluetoothPowerConfig config;
 } WendyComBluetoothPowerSetParams;
 
+/* Reservations include pending setup. Outgoing is a subset of max. */
+typedef struct _WendyComNetLinkLimits {
+    bool has_outgoing;
+    uint32_t outgoing;
+    bool has_max;
+    uint32_t max;
+} WendyComNetLinkLimits;
+
 typedef struct _WendyComNetConfig {
     bool enabled;
     bool ble;
     bool infrastructure_wifi;
     bool nan;
+    /* Legacy projections for clients predating per-carrier limits. */
     uint32_t max_links;
     uint32_t ble_links;
     uint32_t wifi_links;
@@ -267,6 +276,15 @@ typedef struct _WendyComNetConfig {
     uint32_t espnow_links; /* Locally initiated links, including setup. */
     bool has_espnow_rate;
     WendyComEspnowRate espnow_rate; /* Preferred unicast ceiling. Discovery uses 1 Mbit/s. */
+    /* Presence in desired advertises configuration support for this carrier. */
+    bool has_wifi_limits;
+    WendyComNetLinkLimits wifi_limits;
+    bool has_ble_limits;
+    WendyComNetLinkLimits ble_limits;
+    bool has_espnow_limits;
+    WendyComNetLinkLimits espnow_limits;
+    bool has_nan_limits;
+    WendyComNetLinkLimits nan_limits;
 } WendyComNetConfig;
 
 typedef struct _WendyComNetGetParams {
@@ -523,6 +541,13 @@ typedef struct _WendyComResponse {
         WendyComBluetoothPowerStatus bluetooth_power;
         WendyComBuildInfo build_info;
         WendyComHostedCompanionInfo hosted_companion;
+        /* Answer to a ping command, from a device that can say when the ping
+     arrived and when its answer left: rx_us and tx_us, on the clock its
+     SensorData.ts_us is on. ts_us is not used here; request_id pairs the
+     answer with its command. The host brackets the travel time with its
+     own send and receive times, as wendylite.v1.Ping describes. A device
+     that answers a ping without this is an older one. */
+        wendylite_v1_Ping ping;
     } data;
 } WendyComResponse;
 
@@ -667,6 +692,7 @@ extern "C" {
 
 
 
+
 #define WendyComNetConfig_ble_profile_ENUMTYPE WendyComBleProfile
 #define WendyComNetConfig_espnow_rate_ENUMTYPE WendyComEspnowRate
 
@@ -732,7 +758,8 @@ extern "C" {
 #define WendyComBluetoothPowerStatus_init_default {false, WendyComBluetoothPowerConfig_init_default, false, WendyComBluetoothPowerConfig_init_default, 0, 0, 0, 0, 0, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 0, 0, 0, 0, 0, {WendyComBluetoothConnectionPower_init_default, WendyComBluetoothConnectionPower_init_default, WendyComBluetoothConnectionPower_init_default, WendyComBluetoothConnectionPower_init_default, WendyComBluetoothConnectionPower_init_default, WendyComBluetoothConnectionPower_init_default, WendyComBluetoothConnectionPower_init_default, WendyComBluetoothConnectionPower_init_default}, ""}
 #define WendyComBluetoothPowerGetParams_init_default {0}
 #define WendyComBluetoothPowerSetParams_init_default {false, WendyComBluetoothPowerConfig_init_default}
-#define WendyComNetConfig_init_default           {0, 0, 0, 0, 0, 0, 0, 0, _WendyComBleProfile_MIN, false, 0, false, 0, false, 0, false, _WendyComEspnowRate_MIN}
+#define WendyComNetLinkLimits_init_default       {false, 0, false, 0}
+#define WendyComNetConfig_init_default           {0, 0, 0, 0, 0, 0, 0, 0, _WendyComBleProfile_MIN, false, 0, false, 0, false, 0, false, _WendyComEspnowRate_MIN, false, WendyComNetLinkLimits_init_default, false, WendyComNetLinkLimits_init_default, false, WendyComNetLinkLimits_init_default, false, WendyComNetLinkLimits_init_default}
 #define WendyComNetGetParams_init_default        {0}
 #define WendyComNetSetParams_init_default        {false, WendyComNetConfig_init_default}
 #define WendyComNetStatus_init_default           {false, WendyComNetConfig_init_default, false, WendyComNetConfig_init_default, _WendyComNetState_MIN, 0, 0, 0, 0, 0, false, 0, false, 0, 0, 0, 0, 0, false, 0, 0, 0, 0}
@@ -789,7 +816,8 @@ extern "C" {
 #define WendyComBluetoothPowerStatus_init_zero   {false, WendyComBluetoothPowerConfig_init_zero, false, WendyComBluetoothPowerConfig_init_zero, 0, 0, 0, 0, 0, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 0, 0, 0, 0, 0, {WendyComBluetoothConnectionPower_init_zero, WendyComBluetoothConnectionPower_init_zero, WendyComBluetoothConnectionPower_init_zero, WendyComBluetoothConnectionPower_init_zero, WendyComBluetoothConnectionPower_init_zero, WendyComBluetoothConnectionPower_init_zero, WendyComBluetoothConnectionPower_init_zero, WendyComBluetoothConnectionPower_init_zero}, ""}
 #define WendyComBluetoothPowerGetParams_init_zero {0}
 #define WendyComBluetoothPowerSetParams_init_zero {false, WendyComBluetoothPowerConfig_init_zero}
-#define WendyComNetConfig_init_zero              {0, 0, 0, 0, 0, 0, 0, 0, _WendyComBleProfile_MIN, false, 0, false, 0, false, 0, false, _WendyComEspnowRate_MIN}
+#define WendyComNetLinkLimits_init_zero          {false, 0, false, 0}
+#define WendyComNetConfig_init_zero              {0, 0, 0, 0, 0, 0, 0, 0, _WendyComBleProfile_MIN, false, 0, false, 0, false, 0, false, _WendyComEspnowRate_MIN, false, WendyComNetLinkLimits_init_zero, false, WendyComNetLinkLimits_init_zero, false, WendyComNetLinkLimits_init_zero, false, WendyComNetLinkLimits_init_zero}
 #define WendyComNetGetParams_init_zero           {0}
 #define WendyComNetSetParams_init_zero           {false, WendyComNetConfig_init_zero}
 #define WendyComNetStatus_init_zero              {false, WendyComNetConfig_init_zero, false, WendyComNetConfig_init_zero, _WendyComNetState_MIN, 0, 0, 0, 0, 0, false, 0, false, 0, 0, 0, 0, 0, false, 0, 0, 0, 0}
@@ -868,6 +896,8 @@ extern "C" {
 #define WendyComBluetoothPowerStatus_connections_tag 12
 #define WendyComBluetoothPowerStatus_error_tag   13
 #define WendyComBluetoothPowerSetParams_config_tag 1
+#define WendyComNetLinkLimits_outgoing_tag       1
+#define WendyComNetLinkLimits_max_tag            2
 #define WendyComNetConfig_enabled_tag            1
 #define WendyComNetConfig_ble_tag                2
 #define WendyComNetConfig_infrastructure_wifi_tag 3
@@ -881,6 +911,10 @@ extern "C" {
 #define WendyComNetConfig_espnow_channel_tag     11
 #define WendyComNetConfig_espnow_links_tag       12
 #define WendyComNetConfig_espnow_rate_tag        13
+#define WendyComNetConfig_wifi_limits_tag        14
+#define WendyComNetConfig_ble_limits_tag         15
+#define WendyComNetConfig_espnow_limits_tag      16
+#define WendyComNetConfig_nan_limits_tag         17
 #define WendyComNetSetParams_config_tag          1
 #define WendyComNetStatus_desired_tag            1
 #define WendyComNetStatus_applied_tag            2
@@ -1011,6 +1045,7 @@ extern "C" {
 #define WendyComResponse_bluetooth_power_tag     10
 #define WendyComResponse_build_info_tag          11
 #define WendyComResponse_hosted_companion_tag    12
+#define WendyComResponse_ping_tag                13
 #define WendyComEvent_event_id_tag               1
 #define WendyComEvent_console_begin_tag          2
 #define WendyComEvent_console_data_tag           3
@@ -1191,6 +1226,12 @@ X(a, STATIC,   OPTIONAL, MESSAGE,  config,            1)
 #define WendyComBluetoothPowerSetParams_DEFAULT NULL
 #define WendyComBluetoothPowerSetParams_config_MSGTYPE WendyComBluetoothPowerConfig
 
+#define WendyComNetLinkLimits_FIELDLIST(X, a) \
+X(a, STATIC,   OPTIONAL, UINT32,   outgoing,          1) \
+X(a, STATIC,   OPTIONAL, UINT32,   max,               2)
+#define WendyComNetLinkLimits_CALLBACK NULL
+#define WendyComNetLinkLimits_DEFAULT NULL
+
 #define WendyComNetConfig_FIELDLIST(X, a) \
 X(a, STATIC,   SINGULAR, BOOL,     enabled,           1) \
 X(a, STATIC,   SINGULAR, BOOL,     ble,               2) \
@@ -1204,9 +1245,17 @@ X(a, STATIC,   SINGULAR, UENUM,    ble_profile,       9) \
 X(a, STATIC,   OPTIONAL, BOOL,     espnow,           10) \
 X(a, STATIC,   OPTIONAL, UINT32,   espnow_channel,   11) \
 X(a, STATIC,   OPTIONAL, UINT32,   espnow_links,     12) \
-X(a, STATIC,   OPTIONAL, UENUM,    espnow_rate,      13)
+X(a, STATIC,   OPTIONAL, UENUM,    espnow_rate,      13) \
+X(a, STATIC,   OPTIONAL, MESSAGE,  wifi_limits,      14) \
+X(a, STATIC,   OPTIONAL, MESSAGE,  ble_limits,       15) \
+X(a, STATIC,   OPTIONAL, MESSAGE,  espnow_limits,    16) \
+X(a, STATIC,   OPTIONAL, MESSAGE,  nan_limits,       17)
 #define WendyComNetConfig_CALLBACK NULL
 #define WendyComNetConfig_DEFAULT NULL
+#define WendyComNetConfig_wifi_limits_MSGTYPE WendyComNetLinkLimits
+#define WendyComNetConfig_ble_limits_MSGTYPE WendyComNetLinkLimits
+#define WendyComNetConfig_espnow_limits_MSGTYPE WendyComNetLinkLimits
+#define WendyComNetConfig_nan_limits_MSGTYPE WendyComNetLinkLimits
 
 #define WendyComNetGetParams_FIELDLIST(X, a) \
 
@@ -1462,7 +1511,8 @@ X(a, STATIC,   ONEOF,    MESSAGE,  (data,net_status,data.net_status),   8) \
 X(a, STATIC,   ONEOF,    MESSAGE,  (data,net_topology,data.net_topology),   9) \
 X(a, STATIC,   ONEOF,    MESSAGE,  (data,bluetooth_power,data.bluetooth_power),  10) \
 X(a, STATIC,   ONEOF,    MESSAGE,  (data,build_info,data.build_info),  11) \
-X(a, STATIC,   ONEOF,    MESSAGE,  (data,hosted_companion,data.hosted_companion),  12)
+X(a, STATIC,   ONEOF,    MESSAGE,  (data,hosted_companion,data.hosted_companion),  12) \
+X(a, STATIC,   ONEOF,    MESSAGE,  (data,ping,data.ping),  13)
 #define WendyComResponse_CALLBACK NULL
 #define WendyComResponse_DEFAULT NULL
 #define WendyComResponse_data_device_identity_MSGTYPE WendyComDeviceIdentity
@@ -1475,6 +1525,7 @@ X(a, STATIC,   ONEOF,    MESSAGE,  (data,hosted_companion,data.hosted_companion)
 #define WendyComResponse_data_bluetooth_power_MSGTYPE WendyComBluetoothPowerStatus
 #define WendyComResponse_data_build_info_MSGTYPE WendyComBuildInfo
 #define WendyComResponse_data_hosted_companion_MSGTYPE WendyComHostedCompanionInfo
+#define WendyComResponse_data_ping_MSGTYPE wendylite_v1_Ping
 
 #define WendyComEvent_FIELDLIST(X, a) \
 X(a, STATIC,   SINGULAR, UINT32,   event_id,          1) \
@@ -1573,6 +1624,7 @@ extern const pb_msgdesc_t WendyComBluetoothConnectionPower_msg;
 extern const pb_msgdesc_t WendyComBluetoothPowerStatus_msg;
 extern const pb_msgdesc_t WendyComBluetoothPowerGetParams_msg;
 extern const pb_msgdesc_t WendyComBluetoothPowerSetParams_msg;
+extern const pb_msgdesc_t WendyComNetLinkLimits_msg;
 extern const pb_msgdesc_t WendyComNetConfig_msg;
 extern const pb_msgdesc_t WendyComNetGetParams_msg;
 extern const pb_msgdesc_t WendyComNetSetParams_msg;
@@ -1632,6 +1684,7 @@ extern const pb_msgdesc_t WendyComMessage_msg;
 #define WendyComBluetoothPowerStatus_fields &WendyComBluetoothPowerStatus_msg
 #define WendyComBluetoothPowerGetParams_fields &WendyComBluetoothPowerGetParams_msg
 #define WendyComBluetoothPowerSetParams_fields &WendyComBluetoothPowerSetParams_msg
+#define WendyComNetLinkLimits_fields &WendyComNetLinkLimits_msg
 #define WendyComNetConfig_fields &WendyComNetConfig_msg
 #define WendyComNetGetParams_fields &WendyComNetGetParams_msg
 #define WendyComNetSetParams_fields &WendyComNetSetParams_msg
@@ -1713,10 +1766,11 @@ extern const pb_msgdesc_t WendyComMessage_msg;
 #define WendyComHostedCompanionInfo_size         33
 #define WendyComHostedCompanionOtaBeginParams_size 6
 #define WendyComHostedCompanionOtaEndParams_size 0
-#define WendyComNetConfig_size                   50
+#define WendyComNetConfig_size                   108
 #define WendyComNetGetParams_size                0
-#define WendyComNetSetParams_size                52
-#define WendyComNetStatus_size                   169
+#define WendyComNetLinkLimits_size               12
+#define WendyComNetSetParams_size                110
+#define WendyComNetStatus_size                   285
 #define WendyComNetTopologyParams_size           17
 #define WendyComOpenChannel_size                 0
 #define WendyComPingParams_size                  0
