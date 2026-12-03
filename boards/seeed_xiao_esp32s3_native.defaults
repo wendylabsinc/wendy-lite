@@ -52,6 +52,8 @@ CONFIG_WENDY_BLE_EXPORT=n
 CONFIG_LWIP_TCP_WND_DEFAULT=32768
 CONFIG_LWIP_TCP_RECVMBOX_SIZE=32
 CONFIG_WENDY_NET_TCP_RELAY_BUFFER_SIZE=4096
+# Keep a management session available while a paired device uses SensorLink.
+CONFIG_WENDY_NET_APP_MAX_FLOWS=2
 
 # Continuous video: reserve a full TLS flight and run the S3 at its rated peak.
 CONFIG_LWIP_TCP_SND_BUF_DEFAULT=32768
