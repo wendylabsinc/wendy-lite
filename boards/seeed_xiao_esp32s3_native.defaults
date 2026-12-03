@@ -46,6 +46,10 @@ CONFIG_WENDY_HAL_NEOPIXEL=n
 CONFIG_WENDY_HAL_RMT=n
 CONFIG_WENDY_BLE_EXPORT=n
 
+# Allow more incoming TCP data in flight on the PSRAM-equipped XIAO.
+CONFIG_LWIP_TCP_WND_DEFAULT=32768
+CONFIG_LWIP_TCP_RECVMBOX_SIZE=32
+
 # Continuous video: reserve a full TLS flight and run the S3 at its rated peak.
 CONFIG_LWIP_TCP_SND_BUF_DEFAULT=32768
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
