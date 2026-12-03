@@ -404,14 +404,7 @@ static ssize_t app_write_bio(void *context, const void *bytes, size_t size)
     struct wna_channel *channel = context;
     if (channel->failed)
         return -1;
-    size_t room = wna_buffer_space(&channel->output);
-    if (!room)
-        return -3;
-    if (size > room)
-        size = room;
-    memcpy(channel->output.bytes + channel->output.size, bytes, size);
-    channel->output.size += size;
-    return (ssize_t)size;
+    return wna_buffer_append(&channel->output, bytes, size);
 }
 static void app_setup_work(void *context)
 {
@@ -705,7 +698,7 @@ static int app_step(struct app_flow *f, int64_t now)
     if (f->state.phase != WNA_READY) {
         enum wna_effect e =
             wna_next(&f->state, (uint64_t)now, f->channel.input.size || f->channel.eof,
-                     wna_buffer_space(&f->channel.output) != 0);
+                     wna_buffer_available(&f->channel.output) != 0);
         if (e == WNA_CLOSE)
             return -1;
         if (e == WNA_CRYPTO_PREPARE && !wnad_handshake_claim(f))
@@ -904,7 +897,7 @@ void wendy_net_app_watch(fd_set *rd, fd_set *wr, int *maximum, int64_t *deadline
             *deadline = esp_timer_get_time();
         fd = f->fd;
         if (fd >= 0) {
-            if (wna_buffer_space(&f->channel.input))
+            if (wna_buffer_available(&f->channel.input))
                 FD_SET(fd, rd);
             if (f->connecting || f->channel.output.size)
                 FD_SET(fd, wr);

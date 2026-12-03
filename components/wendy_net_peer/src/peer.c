@@ -1732,7 +1732,7 @@ static int advance_setup(struct peer_state *link, int64_t now)
     }
     enum wna_effect effect = wna_next(&link->tls_state, (uint64_t)now,
                                       link->tls_channel->input.size || link->tls_channel->eof,
-                                      wna_buffer_space(&link->tls_channel->output) != 0);
+                                      wna_buffer_available(&link->tls_channel->output) != 0);
     if (effect == WNA_CLOSE)
         return -1;
     if (effect == WNA_CRYPTO_PREPARE && !wnad_handshake_claim(link))
@@ -2913,7 +2913,7 @@ static void router_run(struct peer_state *root)
                     continue;
                 int fd = link->setup_fd;
                 if (fd >= 0 && link->tls_channel) {
-                    if (wna_buffer_space(&link->tls_channel->input))
+                    if (wna_buffer_available(&link->tls_channel->input))
                         FD_SET(fd, &rd);
                     if (link->setup_connecting || link->tls_channel->output.size)
                         FD_SET(fd, &wr);

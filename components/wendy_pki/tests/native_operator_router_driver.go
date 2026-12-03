@@ -222,11 +222,16 @@ func main() {
 					panic("mux payload changed")
 				}
 			}
-		} else if err == nil {
-			panic("invalid carrier admitted: " + test.name)
+		} else {
+			if err == nil {
+				panic("invalid carrier admitted: " + test.name)
+			}
+			_ = secure.Close()
 		}
-		_ = secure.Close()
+		// After the final echo, let the server finish its write/read pump before
+		// TLS shutdown can turn that same iteration into an EOF.
 		must(command.Wait())
+		_ = secure.Close()
 		fmt.Printf("PASS %s operator-router %s\n", profile, test.name)
 	}
 }

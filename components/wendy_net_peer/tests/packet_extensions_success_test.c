@@ -19,6 +19,16 @@ int main(void)
     assert(n && wn_assemble(&assembler, fragment, n, 3) == WN_MTU);
     assert(!memcmp(packet, assembler.packet, sizeof packet));
     assert(wn_assemble(&assembler, (uint8_t[]){1}, 1, 4) < 0);
+    /* Replace an incomplete packet, receiving the replacement tail first.
+     * Bytes left by the old head must never complete the new packet. */
+    n = wn_fragment(fragment, packet, sizeof packet, 8, 0);
+    assert(!wn_assemble(&assembler, fragment, n, 5));
+    memset(packet + 40, 0xa5, sizeof packet - 40);
+    n = wn_fragment(fragment, packet, sizeof packet, 9, 1091);
+    assert(!wn_assemble(&assembler, fragment, n, 6));
+    n = wn_fragment(fragment, packet, sizeof packet, 9, 0);
+    assert(wn_assemble(&assembler, fragment, n, 7) == WN_MTU);
+    assert(!memcmp(packet, assembler.packet, sizeof packet));
     puts("future datagrams skipped; partial packet retained and malformed known kind rejected");
     return 0;
 }

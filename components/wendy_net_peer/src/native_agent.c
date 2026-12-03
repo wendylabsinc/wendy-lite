@@ -118,14 +118,7 @@ static ssize_t write_bio(void *context, const void *bytes, size_t size)
     struct wna_channel *channel = context;
     if (channel->failed)
         return -1;
-    size_t room = wna_buffer_space(&channel->output);
-    if (!room)
-        return -3;
-    if (size > room)
-        size = room;
-    memcpy(wna_buffer_data(&channel->output) + channel->output.size, bytes, size);
-    channel->output.size += size;
-    return (ssize_t)size;
+    return wna_buffer_append(&channel->output, bytes, size);
 }
 static void work(void *context)
 {
@@ -208,7 +201,7 @@ static bool tls_ready(struct native_flow *f, int need, bool reading)
         return f->channel.input.size || f->channel.eof ||
         (reading && wendy_pki_pending(f->connection));
     if (need == -3)
-        return wna_buffer_space(&f->channel.output) != 0;
+        return wna_buffer_available(&f->channel.output) != 0;
     return true;
 }
 static bool plaintext_ready(struct native_flow *f)
@@ -295,7 +288,7 @@ static int step(struct native_flow *f, int64_t now)
     if (f->state.phase != WNA_READY) {
         enum wna_effect effect =
             wna_next(&f->state, (uint64_t)now, f->channel.input.size || f->channel.eof,
-                     wna_buffer_space(&f->channel.output) != 0);
+                     wna_buffer_available(&f->channel.output) != 0);
         if (effect == WNA_CLOSE)
             return ending(f, "tls-state", now);
         if (effect == WNA_CRYPTO_PREPARE && !wnad_handshake_claim(f)) {
@@ -422,7 +415,7 @@ void wendy_net_agent_watch(fd_set *rd, fd_set *wr, int *maximum, int64_t *deadli
     for (struct native_flow *f = flows; f; f = f->next) {
         if (f->state.lent || f->disposing)
             continue;
-        if (wna_buffer_space(&f->channel.input) && !f->channel.eof)
+        if (wna_buffer_available(&f->channel.input) && !f->channel.eof)
             FD_SET(f->fd, rd);
         if (f->channel.output.size)
             FD_SET(f->fd, wr);
