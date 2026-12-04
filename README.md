@@ -576,29 +576,9 @@ profile's tested scope.
 
 The P4 build assumes the on-board co-processor is an ESP32-C6 wired the same way as Espressif's ESP32-P4-Function-EV-Board (SDIO 4-bit on GPIO14-19 plus reset on GPIO54). This is the official Espressif reference layout that the currently supported boards copy verbatim.
 
-#### Picking a P4 board
-
-P4 boards differ in flash size and partition layout, so the build selects a board-specific overlay from `boards/`. The overlay is chosen with an `idf.py` argfile passed *before* `set-target`:
-
-```bash
-# Waveshare ESP32-P4-WIFI6-Touch-LCD-4B (32 MB flash, 4" 720x720 MIPI-DSI panel)
-idf.py @boards/waveshare_lcd_4b.cfg set-target esp32p4
-
-# Same board, native apps only (no WASM, two OTA app slots)
-idf.py @boards/waveshare_lcd_4b_native.cfg set-target esp32p4
-
-# DFRobot DFR1172 FireBeetle 2 ESP32-P4 (16 MB flash, headless)
-idf.py @boards/dfr1172_firebeetle.cfg set-target esp32p4
-
-# Same board, native apps only (no WASM, two OTA app slots)
-idf.py @boards/dfr1172_firebeetle_native.cfg set-target esp32p4
-```
-
 All P4 profiles compile Wendy Net Wi-Fi and BLE carriers and use the
 multi-carrier router profile with a 2 MiB mesh allocation ceiling in PSRAM.
-The catalog's `dfr1172_firebeetle_native` and `waveshare_lcd_4b_native` board
-configurations use native OTA app slots and do not include WASM. Start with a
-fresh sdkconfig to pick up the mesh defaults, then
+Start with a fresh sdkconfig to pick up the mesh defaults, then
 [enroll and enable the carriers](docs/wendy-net.md).
 
 #### Other P4 boards
