@@ -1420,23 +1420,24 @@ static bool outgoing_available(struct peer_state *root, enum wn_medium medium)
 }
 static bool medium_available(struct peer_state *root, enum wn_medium medium)
 {
-    const WendyComNetLinkLimits *limits = medium_limits(root, medium);
-    if (!limits)
-        return false;
 #if WENDY_NET_NON_TRANSIT
-    unsigned active = 0, total = 0;
+    unsigned on_medium = 0, total = 0;
     for (struct peer_state *s = root; s; s = s->next)
         if (!slot_free(s)) {
             total++;
             if (s->candidate.medium == medium)
-                active++;
-    }
-    return total < root->config.max_links && active < limits->max;
+                on_medium++;
+        }
+    if (total >= root->config.max_links)
+        return false;
 #else
     struct carrier_occupancy used;
-    return carrier_occupancy(root, medium, &used) && used.total < root->config.max_links &&
-           used.on_medium < limits->max;
+    if (!carrier_occupancy(root, medium, &used) || used.total >= root->config.max_links)
+        return false;
+    unsigned on_medium = used.on_medium;
 #endif
+    const WendyComNetLinkLimits *limits = medium_limits(root, medium);
+    return limits && on_medium < limits->max;
 }
 #if CONFIG_WENDY_NET_BLE
 #if !WENDY_NET_NON_TRANSIT
