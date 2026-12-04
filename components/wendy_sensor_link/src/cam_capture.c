@@ -8,7 +8,7 @@
 
 static const char *TAG = "cam_capture";
 
-// OV2640 on the XIAO ESP32S3 Sense expansion board (DVP interface).
+// Camera module on the XIAO ESP32S3 Sense expansion board (DVP interface).
 #define CAM_PIN_PWDN  -1
 #define CAM_PIN_RESET -1
 #define CAM_PIN_XCLK  10
@@ -55,7 +55,8 @@ static const camera_config_t s_config = {
     .ledc_channel = LEDC_CHANNEL_0,
 
     .pixel_format = PIXFORMAT_JPEG,
-    .frame_size = FRAMESIZE_VGA,
+    // esp_camera_init clamps this to the detected sensor before allocating buffers.
+    .frame_size = FRAMESIZE_5MP,
     .jpeg_quality = 24,
     .fb_count = CAM_CAPTURE_MAX_INFLIGHT,
     .fb_location = CAMERA_FB_IN_PSRAM,
@@ -69,6 +70,25 @@ static camera_fb_t *s_inflight[CAM_CAPTURE_MAX_INFLIGHT];
 
 static SemaphoreHandle_t s_mutex;
 static bool s_initialized;
+static struct cam_capture_profile s_profile;
+
+struct cam_capture_profile cam_capture_profile(void)
+{
+    return s_profile;
+}
+
+// Seeed XIAO ESP32-S3 Series datasheet, camera sensor specifications.
+// OV3660 specifies 85 degrees horizontally. For the other stock lenses,
+// interpret the listed 68.7/68 degrees as diagonal, with square pixels.
+static float stock_horizontal_fov(sensor_t *sensor)
+{
+    switch (sensor->id.PID) {
+    case OV3660_PID: return 85.0f;
+    case OV2640_PID: return 57.33f;
+    case OV5640_PID: return 56.70f;
+    default: return 0;
+    }
+}
 
 esp_err_t cam_capture_init(void)
 {
@@ -94,12 +114,25 @@ esp_err_t cam_capture_init(void)
     // The OV2640 on this board delivers a horizontally mirrored image, which
     // QR decoding cannot tolerate (and face coordinates would be flipped).
     sensor_t *sensor = esp_camera_sensor_get();
-    if (sensor && sensor->set_hmirror) {
+    if (!sensor || sensor->status.framesize >= FRAMESIZE_INVALID) {
+        esp_camera_deinit();
+        vSemaphoreDelete(s_mutex);
+        s_mutex = NULL;
+        return ESP_ERR_INVALID_STATE;
+    }
+    const framesize_t size = sensor->status.framesize;
+    s_profile = (struct cam_capture_profile){
+        .width = resolution[size].width,
+        .height = resolution[size].height,
+        .horizontal_fov = stock_horizontal_fov(sensor),
+    };
+    if (sensor->set_hmirror) {
         sensor->set_hmirror(sensor, 1);
     }
 
     s_initialized = true;
-    ESP_LOGI(TAG, "camera ready");
+    ESP_LOGI(TAG, "camera ready: %ux%u, nominal horizontal FOV %.1f degrees",
+             (unsigned)s_profile.width, (unsigned)s_profile.height, s_profile.horizontal_fov);
     return ESP_OK;
 }
 

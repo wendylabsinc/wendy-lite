@@ -16,6 +16,13 @@
 #include "wendy_sensor.h"
 #include "wendy_sensor_link.h"
 
+#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
+struct cam_capture_profile cam_capture_profile(void)
+{
+    return (struct cam_capture_profile){.width = 2048, .height = 1536, .horizontal_fov = 85};
+}
+#endif
+
 // Built once per board. Korvo and Mosaico start and stop their cameras per
 // stream; the XIAO camera captures from boot.
 #if CONFIG_WENDY_SENSOR_LINK_ESP32S31_KORVO_1 || CONFIG_WENDY_SENSOR_LINK_MOSAICO
@@ -276,8 +283,14 @@ static void concurrent(void)
     struct wcom_sensor_descriptor sensors[2];
     size_t count;
     assert(delegate->on_sensor_link_get_manifest(sensors, 2, &count) == WCOM_SENSOR_LINK_OK && count == 2);
+#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
+    assert(sensors[0].format.video.width == 2048 && sensors[0].format.video.height == 1536);
+    assert(sensors[0].format.video.nominal_horizontal_fov_deg == 85);
+#else
     assert(sensors[0].format.video.width == CAM_FRAME_WIDTH);
     assert(sensors[0].format.video.height == CAM_FRAME_HEIGHT);
+    assert(sensors[0].format.video.nominal_horizontal_fov_deg == 0);
+#endif
     assert(sensors[0].input_id == 0 && sensors[1].input_id == 1);
     assert(sensors[1].format.audio.channels == MIC_CHANNELS);
     uint32_t pair[] = {0, 1};

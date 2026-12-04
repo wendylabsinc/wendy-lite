@@ -26,8 +26,15 @@ different subscribing clients. A second subscriber for an occupied channel
 receives `BUSY`; a two-channel request reserves both channels only when both
 are available.
 
-`CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3` targets the XIAO ESP32S3 Sense: 800x600
-MJPEG and 16 kHz mono PCM. An audio frame carries a 20 ms block plus up to
+`CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3` targets the XIAO ESP32S3 Sense: full-resolution
+MJPEG and 16 kHz mono PCM. SensorLink reports the active resolution and a nominal
+horizontal FOV for the stock lens. The OV2640 uses 1600×1200, the OV3660
+2048×1536 and the OV5640 2560×1920 with esp32-camera 2.2.0. See the
+[Seeed camera specifications](https://files.seeedstudio.com/wiki/XIAO/Seeed_Studio_XIAO_ESP32-S3_Series_Datasheet-26.11.3.pdf#page=23)
+and the [OV3660 module drawing](https://files.seeedstudio.com/wiki/SeeedStudio-XIAO-ESP32S3/new-res/OV3660_Camera_Module_Specification.pdf).
+The OV3660 specifies an 85° horizontal angle. For the OV2640 and fixed-focus
+OV5640, the profile treats the published 68.7° and 68° angles as diagonal
+and converts them for a 4:3 image. An audio frame carries a 20 ms block plus up to
 140 ms that queued while the previous frame was sent, which is as much as the
 PDM driver queues. Audio thus keeps pace while camera chunks slow the link and
 loses samples only when one send stalls for longer than that.
