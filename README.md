@@ -111,39 +111,32 @@ heap, and warns when Bluetooth is compiled in on a board without PSRAM.
 
 ## Supported Hardware
 
-Wendy Lite has firmware configurations for six ESP-IDF targets. ESP32-S31 is
-a preview target. The Korvo-1 profile has passed the hardware checks described
-in the [ESP32-S31 notes](#esp32-s31-notes).
+Targets:
 
-| Target | Reference board (Espressif dev kit) | Wi-Fi / BT |
-|---|---|---|
-| `esp32c5` | Espressif ESP32-C5-DevKitC | Native (2.4 / 5 GHz Wi-Fi 6 + BLE) |
-| `esp32c6` | Espressif ESP32-C6-DevKitC | Native Wi-Fi 6 + BLE |
-| `esp32c61` | Espressif ESP32-C61-DevKitC | Native Wi-Fi 6 + BLE — no WASM app support yet, see [ESP32-C61 notes](#esp32-c61-notes) |
-| `esp32p4` | None (see [ESP32-P4 notes](#esp32-p4-notes)) | Via on-board ESP32-C6 over SDIO (ESP-Hosted) |
-| `esp32s3` | None | Native Wi-Fi + BLE |
-| `esp32s31` | Generic profile or ESP32-S31-Korvo-1 V1.1 | Native Wi-Fi + BLE; native apps only, see [ESP32-S31 notes](#esp32-s31-notes) |
+- ESP32-C5
+- ESP32-C6
+- ESP32-C61
+- ESP32-P4
+- ESP32-S3
+- ESP32-S31 (preview)
 
-Each target except `esp32p4` has a generic board configuration in
-`boards/<target>_generic*.cfg` that uses 4 MB flash and leaves PSRAM disabled.
-Where WASM is supported and enabled, its pool uses the system allocator.
-ESP32-S31's generic profile assumes at least 4 MB of flash and does not configure
-board-specific peripherals. ESP32-P4 requires a board-specific overlay; see
-[ESP32-P4 notes](#esp32-p4-notes).
+Boards:
 
-Beyond the generic boards, Wendy Lite has overlays for the following boards, each with its own flash size, PSRAM, and peripherals:
+- DFRobot FireBeetle 2 ESP32-P4 (DFR1172)
+- Espressif ESP32-C5-DevKitC-1 N8R8
+- Espressif ESP32-C6-DevKitC-1 N8
+- Espressif ESP32-C6-DevKitM-1
+- Espressif ESP32-C61-DevKitC-1
+- Espressif ESP32-S3-DevKitC-1 N8
+- Espressif ESP32-S31-Function-CoreBoard-1 (preview)
+- Espressif ESP32-S31-Korvo-1 V1.1 (preview)
+- M5Stack StampS3
+- Seeed Studio XIAO ESP32S3
+- Waveshare ESP32-P4-WIFI6-Touch-LCD-4B
 
-| Board | Target | Flash | PSRAM | Notes |
-|---|---|---|---|---|
-| Waveshare ESP32-P4-WIFI6-Touch-LCD-4B | `esp32p4` | 32 MB | 32 MB | Wi-Fi/BT via on-board ESP32-C6 (SDIO/ESP-Hosted); 4″ 720×720 MIPI-DSI touch panel; WAMR pool: 24 MiB from PSRAM |
-| DFRobot FireBeetle 2 ESP32-P4 (DFR1172) | `esp32p4` | 16 MB | 32 MB | Wi-Fi/BT via on-board ESP32-C6 (SDIO/ESP-Hosted); headless; WAMR pool: 24 MiB from PSRAM |
-| Seeed Studio XIAO ESP32S3 | `esp32s3` | 8 MB | 8 MB | Native Wi-Fi/BT; native app support (OTA partition layout); bundled SensorLink camera/microphone for the Sense expansion board; no WASM app support |
-| M5Stack StampS3 | `esp32s3` | 8 MB | – | Native Wi-Fi/BT; native app support (OTA partition layout); no WASM app support |
-| Espressif ESP32-S31-Korvo-1 V1.1 | `esp32s31` | 16 MB | 16 MB | QIO flash at 80 MHz, octal PSRAM at 200 MHz; native apps; OV3660 camera and ES8389 microphones tested together over UART; preview |
-
-The targets share the same source tree. To select a target and a board, run `tools/configure.py`; see [Pick a target and a board](#pick-a-target-and-a-board). For the ESP32-P4 boards, also see [ESP32-P4 notes](#esp32-p4-notes).
-
-Guest WASM binaries are interchangeable between targets that support WASM apps.
+If your board is not in the list, configure a custom board with the chip and
+the flash size of your board. See
+[Pick a target and a board](#pick-a-target-and-a-board) for details.
 
 ## Building the Firmware
 
@@ -416,6 +409,9 @@ Use the generated `build/esp32s31/flash_args` if flashing individual images with
 esptool. S31's bootloader starts at `0x2000`; do not reuse another target's offsets.
 
 #### ESP32-S31-Korvo-1 V1.1
+
+The Korvo-1 profile has passed the hardware checks described at the end of
+this section.
 
 The `esp32s31_korvo_1_native` profile uses the
 [Korvo-1 V1.1 board's 16 MB flash and 16 MB PSRAM](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s31/esp32-s31-korvo-1/user_guide.html).
