@@ -899,6 +899,8 @@ rules:
       # native apps.
 
       CONFIG_WENDY_P4_BOARD_NAME="dfr1172_firebeetle_native"
+      # Load native firmware instructions and read-only data into the onboard PSRAM.
+      CONFIG_SPIRAM_XIP_FROM_PSRAM=y
 
   # boards/dfr1172_firebeetle_camera.defaults, without its OV5647 lines: the
   # camera module on the DFR1172 MIPI-CSI connector, over SensorLink. Camera
