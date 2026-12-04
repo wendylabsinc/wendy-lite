@@ -3,6 +3,7 @@
 /// Wendy Sensor: the SensorLink API for native apps. It exposes sensor
 /// sources and streams on top of wendy_com.
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include "wendy_com.h"
@@ -60,6 +61,39 @@ enum wendy_sensor_result wendy_sensor_stream_begin(int client_id, uint32_t chann
 /// Wait for done before sending the next frame.
 void wendy_sensor_stream_push(int client_id, uint32_t channel_id, const void *data,
                               size_t size, uint64_t ts_us, wendy_sensor_done_t done);
+
+/// The time of a sample taken between two readings of esp_timer_get_time(),
+/// one right before it and one right after. Stores the midpoint in *ts_us and
+/// half the interval, rounded up, in *uncertainty_us: the sample was taken
+/// within *ts_us ± that many microseconds. Pass both to
+/// wendy_sensor_stream_push_timed().
+///
+/// Returns false when the readings are too far apart for that bound to fit
+/// its 32 bits, over two hours. *ts_us is still the midpoint, but there is no
+/// bound to send: push the frame with wendy_sensor_stream_push(), which makes
+/// no claim, rather than with a smaller bound than the true one.
+static inline bool wendy_sensor_sample_time(uint64_t before_us, uint64_t after_us,
+                                            uint64_t *ts_us, uint32_t *uncertainty_us)
+{
+    // The two readings bound the sample whichever way round they are given.
+    uint64_t first = before_us < after_us ? before_us : after_us;
+    uint64_t span = (before_us < after_us ? after_us : before_us) - first;
+    uint64_t half = span / 2 + span % 2;
+    *ts_us = first + span / 2;
+    if (half > UINT32_MAX)
+        return false;
+    *uncertainty_us = (uint32_t)half;
+    return true;
+}
+
+/// Like wendy_sensor_stream_push(), and also tells the host how well ts_us is
+/// known: the frame's first sample was taken within ts_us ± ts_uncertainty_us
+/// microseconds. Use it only for a bound the caller measured, such as the one
+/// wendy_sensor_sample_time() stores. wendy_sensor_stream_push() makes no
+/// claim, and the host then takes the uncertainty as unknown, not as zero.
+void wendy_sensor_stream_push_timed(int client_id, uint32_t channel_id, const void *data,
+                                    size_t size, uint64_t ts_us, uint32_t ts_uncertainty_us,
+                                    wendy_sensor_done_t done);
 
 /// Deprecated: use wendy_sensor_stream_push().
 /// Like push(), but returns BUSY when this stream's previous push has not

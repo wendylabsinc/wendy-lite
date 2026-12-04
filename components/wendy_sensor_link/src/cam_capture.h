@@ -10,7 +10,15 @@
 #include "sdkconfig.h"
 #endif
 
-#if CONFIG_WENDY_SENSOR_LINK_MOSAICO
+#if CONFIG_WENDY_SENSOR_LINK_FIREBEETLE_P4
+#if CONFIG_WENDY_FIREBEETLE_CAMERA_IMX219
+#define CAM_FRAME_WIDTH 1632
+#define CAM_FRAME_HEIGHT 1232
+#else
+#define CAM_FRAME_WIDTH 800
+#define CAM_FRAME_HEIGHT 640
+#endif
+#elif CONFIG_WENDY_SENSOR_LINK_MOSAICO
 #define CAM_FRAME_WIDTH 1280
 #define CAM_FRAME_HEIGHT 720
 #elif CONFIG_WENDY_SENSOR_LINK_ESP32S31_KORVO_1
@@ -33,7 +41,7 @@ esp_err_t cam_capture_init(void);
 void cam_capture_deinit(void);
 
 /* S31 boards reserve buffers at startup and only capture while subscribed. */
-#if CONFIG_WENDY_SENSOR_LINK_ESP32S31_KORVO_1 || CONFIG_WENDY_SENSOR_LINK_MOSAICO
+#if CONFIG_WENDY_SENSOR_LINK_ESP32S31_KORVO_1 || CONFIG_WENDY_SENSOR_LINK_MOSAICO || CONFIG_WENDY_SENSOR_LINK_FIREBEETLE_P4
 esp_err_t cam_capture_start(void);
 void cam_capture_stop(void);
 #endif

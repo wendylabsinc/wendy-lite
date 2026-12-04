@@ -53,6 +53,8 @@ struct sensor_push_op {
     const void *data;
     size_t size;
     uint64_t ts_us;
+    bool has_ts_uncertainty;                    // push_timed()
+    uint32_t ts_uncertainty_us;
     wendy_sensor_done_t done;
     void (*legacy_done)(uint32_t channel_id);   // try_push()
 };
@@ -148,6 +150,8 @@ static void stream_push_exec(struct wcom_operation *base)
     const void *data = op->data;
     size_t size = op->size;
     uint64_t ts_us = op->ts_us;
+    bool has_ts_uncertainty = op->has_ts_uncertainty;
+    uint32_t ts_uncertainty_us = op->ts_uncertainty_us;
     wendy_sensor_done_t done = op->done;
     void (*legacy_done)(uint32_t channel_id) = op->legacy_done;
     atomic_store(&op->pending, false);
@@ -160,8 +164,11 @@ static void stream_push_exec(struct wcom_operation *base)
         slot->frame_in_flight = true;
         slot->frame_done = done;
         slot->frame_legacy_done = legacy_done;
-        result = wcom_sensor_stream_push(slot->client_id, slot->channel_id, data, size, ts_us,
-                                         frame_done_trampoline, slot);
+        result = has_ts_uncertainty
+            ? wcom_sensor_stream_push_timed(slot->client_id, slot->channel_id, data, size, ts_us,
+                                            ts_uncertainty_us, frame_done_trampoline, slot)
+            : wcom_sensor_stream_push(slot->client_id, slot->channel_id, data, size, ts_us,
+                                      frame_done_trampoline, slot);
         if (result == WendyComResult_WENDY_COM_RESULT_OK)
             return;
         slot->frame_in_flight = false;
@@ -220,6 +227,7 @@ enum wendy_sensor_result wendy_sensor_stream_begin(int client_id, uint32_t chann
 
 static enum wendy_sensor_result queue_push(int client_id, uint32_t channel_id,
                                            const void *data, size_t size, uint64_t ts_us,
+                                           bool has_ts_uncertainty, uint32_t ts_uncertainty_us,
                                            wendy_sensor_done_t done,
                                            void (*legacy_done)(uint32_t channel_id))
 {
@@ -235,6 +243,8 @@ static enum wendy_sensor_result queue_push(int client_id, uint32_t channel_id,
     op->data = data;
     op->size = size;
     op->ts_us = ts_us;
+    op->has_ts_uncertainty = has_ts_uncertainty;
+    op->ts_uncertainty_us = ts_uncertainty_us;
     op->done = done;
     op->legacy_done = legacy_done;
     wcom_exec(&op->base);
@@ -245,7 +255,17 @@ void wendy_sensor_stream_push(int client_id, uint32_t channel_id, const void *da
                               size_t size, uint64_t ts_us, wendy_sensor_done_t done)
 {
     enum wendy_sensor_result result = queue_push(client_id, channel_id, data, size, ts_us,
-                                                 done, NULL);
+                                                 false, 0, done, NULL);
+    if (result != WENDY_SENSOR_OK && done)
+        done(client_id, channel_id, result);
+}
+
+void wendy_sensor_stream_push_timed(int client_id, uint32_t channel_id, const void *data,
+                                    size_t size, uint64_t ts_us, uint32_t ts_uncertainty_us,
+                                    wendy_sensor_done_t done)
+{
+    enum wendy_sensor_result result = queue_push(client_id, channel_id, data, size, ts_us,
+                                                 true, ts_uncertainty_us, done, NULL);
     if (result != WENDY_SENSOR_OK && done)
         done(client_id, channel_id, result);
 }
@@ -254,7 +274,7 @@ WendyComResult wendy_sensor_stream_try_push(int client_id, uint32_t channel_id,
                                            const void *data, size_t size, uint64_t ts_us,
                                            void (*done)(uint32_t channel_id))
 {
-    switch (queue_push(client_id, channel_id, data, size, ts_us, NULL, done)) {
+    switch (queue_push(client_id, channel_id, data, size, ts_us, false, 0, NULL, done)) {
     case WENDY_SENSOR_OK:
         return WendyComResult_WENDY_COM_RESULT_OK;
     case WENDY_SENSOR_BUSY:

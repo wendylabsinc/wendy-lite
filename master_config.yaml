@@ -30,6 +30,9 @@ attributes:
     type: boolean
   sensor_link_av:
     type: boolean
+  csi_camera:
+    type: string
+    enum: [none, ov5647, imx219]
   cloud_tunnel:
     type: boolean
   chain_algorithm:
@@ -134,18 +137,28 @@ rules:
     set:
       app_type: "native"
 
-  # SensorLink camera and microphone: the XIAO user selects it, the Korvo-1
-  # always has it, the other boards never have it. SensorLink needs WASM app
-  # support off: it forces a native app.
+  # SensorLink camera and microphone: the XIAO and FireBeetle 2 user selects
+  # it (the FireBeetle 2 has a camera only, its module is csi_camera), the
+  # Korvo-1 always has it, the other boards never have it. SensorLink needs
+  # WASM app support off: it forces a native app.
   - if: board == "esp32s31_korvo_1"
     set:
       sensor_link_av: true
-  - else-if: board != "seeed_xiao"
+  - else-if: board != "seeed_xiao" && board != "dfr1172_firebeetle_2"
     set:
       sensor_link_av: false
   - if: sensor_link_av
     set:
       app_type: "native"
+
+  # Camera module on the MIPI-CSI connector: the FireBeetle 2 user selects
+  # it when SensorLink is on. The firmware supports a CSI camera only on the
+  # FireBeetle 2: the other boards get none.
+  - if: board != "dfr1172_firebeetle_2" || !sensor_link_av
+    set:
+      csi_camera: none
+  - if: board == "dfr1172_firebeetle_2" && sensor_link_av && csi_camera == "none"
+    valid: false
 
   # define the sdkconfig
   # The lines of all the rules with a true condition go to
@@ -877,6 +890,42 @@ rules:
 
       CONFIG_WENDY_P4_BOARD_NAME="dfr1172_firebeetle_native"
 
+  # boards/dfr1172_firebeetle_camera.defaults, without its OV5647 lines: the
+  # camera module on the DFR1172 MIPI-CSI connector, over SensorLink. Camera
+  # only: no microphone. The csi_camera rules below select the sensor.
+  - if: board == "dfr1172_firebeetle_2" && sensor_link_av
+    sdkconfig: |
+      CONFIG_WENDY_SENSOR_LINK_FIREBEETLE_P4=y
+      CONFIG_ESP_VIDEO_ENABLE_MIPI_CSI_VIDEO_DEVICE=y
+      CONFIG_ESP_VIDEO_ENABLE_ISP_VIDEO_DEVICE=y
+
+      # wendy_core_init() starts the camera and the ISP on the main task,
+      # before networking.
+      CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+
+      # The Wendy transports, the CSI and the ISP each register VFS devices.
+      CONFIG_VFS_MAX_COUNT=16
+  - if: board == "dfr1172_firebeetle_2" && csi_camera == "ov5647"
+    sdkconfig: |
+      # OV5647 (Raspberry Pi Camera V1.3), RAW8 800x640.
+      CONFIG_CAMERA_OV5647=y
+      CONFIG_CAMERA_OV5647_MIPI_RAW8_800X640_50FPS=y
+      CONFIG_CAMERA_OV5647_MIPI_DEFAULT_FMT_RAW8_800X640_50FPS=y
+  # boards/dfr1172_firebeetle_imx219.defaults
+  - if: board == "dfr1172_firebeetle_2" && csi_camera == "imx219"
+    sdkconfig: |
+      # IMX219 (Raspberry Pi Camera V2), RAW10 1632x1232. Capture on IMX219
+      # hardware is not verified yet.
+      CONFIG_WENDY_FIREBEETLE_CAMERA_IMX219=y
+      CONFIG_CAMERA_OV5647=n
+      CONFIG_CAMERA_IMX219=y
+      CONFIG_CAMERA_IMX219_AUTO_DETECT_MIPI_INTERFACE_SENSOR=y
+      CONFIG_CAMERA_IMX219_MIPI_IF_FORMAT_INDEX_DEFAULT=2
+      CONFIG_CAMERA_IMX708=n
+      CONFIG_CAM_MOTOR_DW9807=n
+      CONFIG_ESP_VIDEO_ENABLE_ISP_PIPELINE_CONTROLLER=y
+      CONFIG_ESP_IPA_AF_ALGORITHM=n
+
   # boards/waveshare_lcd_4b.defaults
   - if: board == "waveshare_esp32p4_lcd_4b" && app_type == "wasm"
     sdkconfig: |
@@ -942,22 +991,31 @@ display:
     default: 4MiB
   sensor_link_av:
     title: SensorLink camera and microphone
-    help: Stream the board camera and microphone through SensorLink.
+    help: Stream the board camera, and its microphone if it has one, through SensorLink.
     priority: 4
     values:
       true: Enabled
       false: Disabled
     default: false
+  csi_camera:
+    title: Camera module
+    help: The camera module on the MIPI-CSI connector of the board.
+    priority: 5
+    values:
+      none: None
+      ov5647: OV5647 (Raspberry Pi Camera V1.3)
+      imx219: IMX219 (Raspberry Pi Camera V2)
+    default: ov5647
   app_type:
     title: Application type
-    priority: 5
+    priority: 6
     values:
       native: Native app
       wasm: WebAssembly app (experimental)
     default: native
   wendy_net:
     title: Wendy Net mesh networking
-    priority: 6
+    priority: 7
     values:
       true: Enabled
       false: Disabled
@@ -965,7 +1023,7 @@ display:
   cloud_tunnel:
     title: Wendy Cloud tunnel
     help: Allow control of the device through Wendy Cloud.
-    priority: 7
+    priority: 8
     values:
       true: Enabled
       false: Disabled
@@ -973,7 +1031,7 @@ display:
   chain_algorithm:
     title: Certificate chain algorithm
     help: The signature algorithm of the device certificate chain.
-    priority: 8
+    priority: 9
     values:
       ecdsa_p256: ECDSA P-256 (classical)
       ml_dsa: ML-DSA (post-quantum)
