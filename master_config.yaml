@@ -769,6 +769,8 @@ rules:
   # board rule above sets them.
   - if: board == "seeed_xiao" && app_type == "native"
     sdkconfig: |
+      CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+      CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
       CONFIG_SPIRAM_FETCH_INSTRUCTIONS=y
       # Compile native peer carriers; management enables them explicitly.
       CONFIG_LWIP_IPV6=y
