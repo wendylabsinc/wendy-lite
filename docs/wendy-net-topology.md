@@ -10,8 +10,8 @@ Use a matching CLI and select the device through USB, BLE, LAN, Cloud or an
 available mesh connection:
 
 ```sh
-wendy --device wendy-lite:PORT device wendy-net topology
-wendy --device wendy-lite:PORT --json device wendy-net topology
+wendy net topology --device wendy-lite:PORT
+wendy net topology --device wendy-lite:PORT --json
 ```
 
 Replace `wendy-lite:PORT` with the selector shown by discovery. Cloud access

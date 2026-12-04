@@ -9,7 +9,7 @@ one neighbour and does not forward traffic for other devices.
 Wendy Net is **on by default** when the firmware supports a carrier. It joins
 after enrollment when a peer is reachable. ESP32-C6 defaults to Wi-Fi when
 available. Multi-carrier profiles enable Wi-Fi, BLE and ESP-NOW wherever the
-firmware supports them. Upgrades keep your saved carrier choices.
+firmware supports them. Saved carrier choices take precedence.
 
 Devices automatically reuse known certificate authorities during connection
 setup. Only the leaf and missing intermediates need transmitting; no manual
@@ -79,8 +79,10 @@ wendy net status --device wendy-lite:PORT
 ```
 
 A fresh PSRAM board can start two Wi-Fi connections and have four in total.
-If Wi-Fi was capped at two connections before an upgrade, both Wi-Fi limits stay at two.
-All connection types share the board’s capacity, shown by `wendy net status`.
+The outgoing limit counts connections the board starts. The maximum counts
+incoming and outgoing connections together, including connections being set up.
+All carriers share the board’s capacity. Run `wendy net status` to see the
+capacity and the limits for each carrier.
 
 The constrained C6 starts with Wi-Fi and connects to one peer at a time. To
 switch back to Wi-Fi from another carrier, use the following command.
@@ -95,10 +97,9 @@ using ESP-NOW, include `--espnow=false` when switching to Wi-Fi or BLE.
 Switching between BLE and Wi-Fi restarts the board. Reconnect after it boots
 and run `wendy net status` to check the change.
 
-Omitted settings retain their previous values. Status reports the requested and
-applied settings, connection state, active links and mesh memory use. Peers are
-discovered automatically over mDNS and BLE and authenticated before use; there
-is no per-neighbour leaf configuration.
+Omitted settings keep their saved values. Status reports the requested and
+applied settings, connection state, active links and mesh memory use. Enabled
+carriers discover nearby peers automatically and authenticate them before use.
 
 ### ESP-NOW
 
