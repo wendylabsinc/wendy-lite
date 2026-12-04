@@ -62,7 +62,17 @@ Audio timestamps use read-completion time minus the 20 ms block duration.
 When transmission falls behind, the I2S DMA queue can hold older samples, so
 these timestamps do not provide precise capture timing or audio/video
 synchronization. That requires capture timestamps and a buffer queue that
-preserves them through transmission.
+preserves them through transmission. This also makes the timestamp
+uncertainty (`SensorData.ts_uncertainty_us`) hard to establish, so camera and
+microphone frames report it as unknown.
+
+A source that reads its sensor between two readings of the clock can report
+one with `wendy_sensor_sample_time()` and `wendy_sensor_stream_push_timed()`,
+as the chip temperature fixture in
+`components/wendy_core/src/wendy_core_sensor_probe.c` does. This does not work
+for audio, where the timestamp must be the one of the first sample in the
+buffer, or for video, where it must be the start of the exposure (rolling or
+global shutter).
 
 Dependencies are pinned to `esp_video` 2.6.0 and `esp_codec_dev` 2.0.0-beta4.
 The latter provides the ES8389 channel mapping and TDM APIs used here. The
