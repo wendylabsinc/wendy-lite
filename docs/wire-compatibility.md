@@ -71,7 +71,7 @@ fields and incompatible versions alongside those tests.
 
 ## Native USB mesh stream
 
-The XIAO S3 relay build uses `idf.py -D IDF_TARGET=esp32s3 @boards/seeed_xiao_esp32s3_usb_relay.cfg build` in a fresh build directory. Its local management handshake advertises WendyCom 2.1. A host may then open one stream on category 1, channel 0. Category 0 continues to carry management. A 2.0 peer uses ordinary management.
+The XIAO S3 relay build uses `idf.py -D IDF_TARGET=esp32s3 @boards/seeed_xiao_esp32s3_usb_relay.cfg build` in a fresh build directory. All firmware profiles report WendyCom 2.1 on every management transport. A host opens category 1, channel 0 only when the local serial handshake reply sets `usb_mesh_supported`. An absent or false flag selects ordinary category 0 management. OPEN reports whether the stream is available now.
 
 | Body (bytes in hex) | Meaning |
 | --- | --- |

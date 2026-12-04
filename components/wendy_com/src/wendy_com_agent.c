@@ -20,7 +20,7 @@
 //--- literals ---//
 
 #define _PROTOCOL_VERSION_MAJOR 2
-#define _PROTOCOL_VERSION_MINOR 0
+#define _PROTOCOL_VERSION_MINOR 1
 
 #define _CHANNELS_PER_LINK_COUNT 4
 
@@ -279,8 +279,7 @@ static void _process_handshake(struct _agent_link *link, const WendyComHandshake
     out.msg.handshake.version.major = _PROTOCOL_VERSION_MAJOR;
     out.msg.handshake.version.minor = _PROTOCOL_VERSION_MINOR;
 #if CONFIG_WENDY_NET_USB
-    if (wcom_link_is_local(link->link_id))
-        out.msg.handshake.version.minor = 1;
+    out.msg.handshake.usb_mesh_supported = wcom_link_is_local(link->link_id);
 #endif
     _send_message(link, &out);
 }

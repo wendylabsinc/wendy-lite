@@ -103,6 +103,9 @@ typedef struct _WendyComHandshake {
     uint32_t handshake_id;
     bool has_version;
     WendyComProtocolVersion version;
+    /* Device reply only. This connection supports the category-1 USB mesh
+ stream. OPEN negotiates the stream version and current availability. */
+    bool usb_mesh_supported;
 } WendyComHandshake;
 
 /* Command parameter messages — empty ones serve as presence markers. */
@@ -708,7 +711,7 @@ extern "C" {
 
 /* Initializer values for message structs */
 #define WendyComProtocolVersion_init_default     {0, 0}
-#define WendyComHandshake_init_default           {0, false, WendyComProtocolVersion_init_default}
+#define WendyComHandshake_init_default           {0, false, WendyComProtocolVersion_init_default, 0}
 #define WendyComPingParams_init_default          {0}
 #define WendyComRebootParams_init_default        {false, 0, 0}
 #define WendyComAppPushBeginParams_init_default  {0, _WendyComAppType_MIN}
@@ -765,7 +768,7 @@ extern "C" {
 #define WendyComService_init_default             {0, {WendyComOpenChannel_init_default}}
 #define WendyComMessage_init_default             {0, {WendyComHandshake_init_default}}
 #define WendyComProtocolVersion_init_zero        {0, 0}
-#define WendyComHandshake_init_zero              {0, false, WendyComProtocolVersion_init_zero}
+#define WendyComHandshake_init_zero              {0, false, WendyComProtocolVersion_init_zero, 0}
 #define WendyComPingParams_init_zero             {0}
 #define WendyComRebootParams_init_zero           {false, 0, 0}
 #define WendyComAppPushBeginParams_init_zero     {0, _WendyComAppType_MIN}
@@ -827,6 +830,7 @@ extern "C" {
 #define WendyComProtocolVersion_minor_tag        2
 #define WendyComHandshake_handshake_id_tag       1
 #define WendyComHandshake_version_tag            2
+#define WendyComHandshake_usb_mesh_supported_tag 3
 #define WendyComRebootParams_app_auto_start_tag  1
 #define WendyComRebootParams_app_auto_start_delay_tag 2
 #define WendyComAppPushBeginParams_size_tag      1
@@ -1038,7 +1042,8 @@ X(a, STATIC,   SINGULAR, UINT32,   minor,             2)
 
 #define WendyComHandshake_FIELDLIST(X, a) \
 X(a, STATIC,   SINGULAR, UINT32,   handshake_id,      1) \
-X(a, STATIC,   OPTIONAL, MESSAGE,  version,           2)
+X(a, STATIC,   OPTIONAL, MESSAGE,  version,           2) \
+X(a, STATIC,   SINGULAR, BOOL,     usb_mesh_supported,   3)
 #define WendyComHandshake_CALLBACK NULL
 #define WendyComHandshake_DEFAULT NULL
 #define WendyComHandshake_version_MSGTYPE WendyComProtocolVersion
@@ -1709,7 +1714,7 @@ extern const pb_msgdesc_t WendyComMessage_msg;
 #define WendyComGetDeviceIdentityParams_size     0
 #define WendyComGetDeviceInfoParams_size         0
 #define WendyComGetHostedCompanionParams_size    0
-#define WendyComHandshake_size                   20
+#define WendyComHandshake_size                   22
 #define WendyComHostedCompanionInfo_size         33
 #define WendyComHostedCompanionOtaBeginParams_size 6
 #define WendyComHostedCompanionOtaEndParams_size 0
