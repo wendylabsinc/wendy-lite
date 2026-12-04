@@ -5,13 +5,14 @@
 static int64_t now;
 static unsigned writes, changes, registrations;
 static bool have_record, fail_write;
+static bool espnow_capable = CONFIG_WENDY_WIFI_ENABLED;
 static struct record4 stored;
 static const char *legacy_key;
 static struct record legacy;
 static const struct wcom_net_delegate *delegate;
 bool wn_espnow_supported(void)
 {
-    return CONFIG_WENDY_WIFI_ENABLED;
+    return espnow_capable;
 }
 #if CONFIG_WENDY_NET_BLE
 static unsigned selected_profile;
@@ -119,29 +120,39 @@ int main(void)
     have_record = true;
     assert(wn_settings_init() == ESP_OK && !wn_settings_get().enabled && !writes);
     have_record = loaded = false;
-    registrations = 0;
-
 #if CONFIG_WENDY_WIFI_ENABLED && !WENDY_NET_NON_TRANSIT
+    /* Wi-Fi support alone does not imply an ESP-NOW driver. */
+    espnow_capable = false;
+    assert(wn_settings_init() == ESP_OK);
+    WendyComNetConfig without_espnow = wn_settings_get();
+    assert(without_espnow.enabled && without_espnow.infrastructure_wifi &&
+           !without_espnow.espnow && !without_espnow.has_espnow_limits && !writes);
+    espnow_capable = true;
+    loaded = false;
+
     /* The camera had Wi-Fi 2, a global cap of 3, and BLE disabled. */
     const char *old_keys[] = {"config", "config2", "config3"};
     legacy = (struct record){SETTINGS_MAGIC, 5, 3, 3, 2, 1};
     for (unsigned i = 0; i < sizeof old_keys / sizeof *old_keys; i++) {
         legacy_key = old_keys[i];
-        WendyComNetConfig migrated;
-        assert(load_saved(&migrated) == ESP_OK);
-        assert(migrated.infrastructure_wifi && !migrated.ble && migrated.has_wifi_limits);
+        assert(wn_settings_init() == ESP_OK && !writes);
+        WendyComNetConfig migrated = wn_settings_get();
+        assert(migrated.infrastructure_wifi && !migrated.ble && !migrated.espnow &&
+               migrated.has_wifi_limits);
         assert(migrated.wifi_limits.outgoing == 2 && migrated.wifi_limits.max == 2);
+        loaded = false;
     }
     legacy.links = 8;
     legacy_key = "config3";
     WendyComNetConfig migrated;
     assert(load_saved(&migrated) == ESP_OK);
     assert(migrated.espnow_limits.outgoing == 3 && migrated.espnow_limits.max == 8);
-    legacy.flags |= 1u << 12; /* A saved outgoing limit of one. */
+    legacy.flags |= 64u | (1u << 12); /* ESP-NOW enabled with one outgoing link. */
     assert(load_saved(&migrated) == ESP_OK);
-    assert(migrated.espnow_limits.outgoing == 1 && migrated.espnow_limits.max == 8);
+    assert(migrated.espnow && migrated.espnow_limits.outgoing == 1 && migrated.espnow_limits.max == 8);
     legacy_key = NULL;
 #endif
+    registrations = 0;
     bool boot_ble_selected, boot_wifi_selected;
     assert(wendy_net_peer_boot_radios(&boot_ble_selected, &boot_wifi_selected) == ESP_OK &&
            delegate && registrations == 1 && !writes);
@@ -150,7 +161,8 @@ int main(void)
     uint32_t token = 999;
     assert(delegate->get(&status) == WendyComResult_WENDY_COM_RESULT_OK);
     assert(status.desired.enabled && status.desired.infrastructure_wifi == !!CONFIG_WENDY_WIFI_ENABLED);
-    assert(!status.desired.espnow && status.desired.has_espnow_limits == wn_espnow_supported());
+    assert(status.desired.espnow == (wn_espnow_supported() && !WENDY_NET_NON_TRANSIT));
+    assert(status.desired.has_espnow_limits == wn_espnow_supported());
     if (status.desired.has_espnow_limits) {
         assert(status.desired.espnow_limits.outgoing == (WENDY_NET_NON_TRANSIT ? 1 : 2));
         assert(status.desired.espnow_limits.max == (WENDY_NET_NON_TRANSIT ? 1 : 3));
@@ -216,6 +228,7 @@ int main(void)
            !token && writes == 2);
     loaded = false;
     assert(wn_settings_init() == ESP_OK && !wn_settings_get().enabled && writes == 2);
+    assert(wn_settings_get().espnow == config.espnow);
     config.enabled = true;
     assert(delegate->set(&config, &status, &token) == WendyComResult_WENDY_COM_RESULT_OK && token &&
            writes == 3);
@@ -352,6 +365,7 @@ int main(void)
 #if CONFIG_WENDY_WIFI_ENABLED && !WENDY_NET_NON_TRANSIT
     config = wn_settings_get();
     config.wifi_limits = pair(0, 3);
+    config.espnow = false;
     config.espnow_limits = pair(3, 8);
     assert(delegate->set(&config, &status, &token) == WendyComResult_WENDY_COM_RESULT_OK && token);
     applied(token, true);
@@ -359,11 +373,13 @@ int main(void)
     assert(wn_settings_init() == ESP_OK);
     config = wn_settings_get();
     assert(config.wifi_limits.outgoing == 0 && config.wifi_limits.max == 3);
-    assert(config.espnow_limits.outgoing == 3 && config.espnow_limits.max == 8);
+    assert(!config.espnow && config.espnow_limits.outgoing == 3 && config.espnow_limits.max == 8);
     config.has_wifi_limits = false; /* Old client, unrelated edit. */
-    config.enabled = false;
-    assert(delegate->set(&config, &status, &token) == WendyComResult_WENDY_COM_RESULT_OK);
-    assert(status.desired.wifi_limits.outgoing == 0 && status.desired.wifi_limits.max == 3);
+    config.has_espnow = false;
+    config.enabled = !config.enabled;
+    assert(delegate->set(&config, &status, &token) == WendyComResult_WENDY_COM_RESULT_OK && token);
+    assert(!status.desired.espnow && status.desired.wifi_limits.outgoing == 0 &&
+           status.desired.wifi_limits.max == 3);
 #endif
     puts(
         "native settings: bounded receipt, persistence, typed capabilities and runtime radio selection PASS");

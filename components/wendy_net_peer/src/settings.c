@@ -427,8 +427,9 @@ esp_err_t wn_settings_init(void)
         saved = (WendyComNetConfig){
             .ble = CONFIG_WENDY_NET_BLE && (!WENDY_NET_NON_TRANSIT || !CONFIG_WENDY_WIFI_ENABLED),
             .infrastructure_wifi = CONFIG_WENDY_WIFI_ENABLED,
+            .espnow = !WENDY_NET_NON_TRANSIT && wn_espnow_supported(),
         };
-        saved.enabled = saved.ble || saved.infrastructure_wifi;
+        saved.enabled = saved.ble || saved.infrastructure_wifi || saved.espnow;
         (void)normalize(&saved, NULL, false);
         ready = load_saved(&saved);
         have_saved_policy = ready == ESP_OK;

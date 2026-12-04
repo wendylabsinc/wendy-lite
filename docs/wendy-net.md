@@ -8,8 +8,8 @@ one neighbour and does not forward traffic for other devices.
 
 Wendy Net is **on by default** when the firmware supports a carrier. It joins
 after enrollment when a peer is reachable. ESP32-C6 defaults to Wi-Fi when
-available. Multi-carrier profiles use their compiled Wi-Fi and BLE carriers.
-Saved settings take precedence.
+available. Multi-carrier profiles enable Wi-Fi, BLE and ESP-NOW wherever the
+firmware supports them. Upgrades keep your saved carrier choices.
 
 Devices automatically reuse known certificate authorities during connection
 setup. Only the leaf and missing intermediates need transmitting; no manual
@@ -82,11 +82,12 @@ A fresh PSRAM board can start two Wi-Fi connections and have four in total.
 If Wi-Fi was capped at two connections before an upgrade, both Wi-Fi limits stay at two.
 All connection types share the board’s capacity, shown by `wendy net status`.
 
-The constrained C6 connects to one peer at a time. For Wi-Fi, use the following command.
+The constrained C6 starts with Wi-Fi and connects to one peer at a time. To
+switch back to Wi-Fi from another carrier, use the following command.
 
 ```sh
 wendy net configure --device wendy-lite:PORT \
-  --participate=true --ble=false --infrastructure-wifi=true
+  --participate=true --ble=false --espnow=false --infrastructure-wifi=true
 ```
 
 To select BLE, set `--ble=true --infrastructure-wifi=false`. If the C6 was
@@ -111,9 +112,12 @@ wendy net configure --device wendy-lite:PORT \
 ```
 
 On the standalone C6, also set `--ble=false --infrastructure-wifi=false` in
-the same command. Its one-connection total still applies. On a fresh PSRAM
-board, ESP-NOW is off. Once enabled, it can start two connections and have three
-in total. Adjust these with `--espnow-outgoing-links` and `--espnow-max-links`.
+the same command. Its one-connection total still applies. Fresh multi-carrier
+boards with ESP-NOW start with it enabled and allow two outgoing connections
+and three in total. Adjust these with `--espnow-outgoing-links` and
+`--espnow-max-links`, or turn ESP-NOW off with `--espnow=false`. On the
+FireBeetle P4, the carrier can start once the companion confirms support and
+the radio channel is available.
 
 Set `--espnow-rate` to `1`, `2`, `6`, `12`, or `24` Mbit/s to cap the preferred
 unicast PHY rate. The default is `12`. Discovery and initial connection setup
