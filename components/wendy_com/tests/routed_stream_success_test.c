@@ -522,7 +522,7 @@ static void test_sensor_message_limits(void)
     assert(wcom_link_sensor_message_limit(-1) == 0);
 }
 
-int usb_mesh_sim(void (*step)(int));
+int usb_mesh_sim(void (*step)(int), const char *device);
 
 static void usb_step(int id)
 {
@@ -539,10 +539,10 @@ static void usb_step(int id)
 
 int main(int argc, char **argv)
 {
-    if (argc == 2 && !strcmp(argv[1], "--usb-bridge")) {
+    if ((argc == 2 || argc == 3) && !strcmp(argv[1], "--usb-bridge")) {
         static struct wcom_state_change_handler agent = {.func = _on_link_state_changed};
         wcom_add_state_change_handler(&agent);
-        return usb_mesh_sim(usb_step);
+        return usb_mesh_sim(usb_step, argc == 3 ? argv[2] : "");
     }
     test_sensor_message_limits();
     memset(large_name, 'm', sizeof(large_name) - 1);

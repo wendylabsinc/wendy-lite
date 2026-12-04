@@ -75,12 +75,21 @@ static ssize_t write_split(const void *buf, size_t size)
     return n < 0 && errno == EAGAIN ? WENDY_COM_UART_ERR_WANT_WRITE : n;
 }
 
-int usb_mesh_sim(void (*step)(int))
+static const char *device_id;
+
+static void get_identity(const char **id, const char **name, const char **display,
+                         const char **enrolled)
+{
+    *enrolled = device_id;
+}
+
+int usb_mesh_sim(void (*step)(int), const char *device)
 {
     static const struct wcom_app_delegate app = {
         .on_app_push_begin = upload_begin, .on_app_push_data = upload_chunk,
-        .on_app_push_end = upload_end,
+        .on_app_push_end = upload_end, .on_get_device_identity = get_identity,
     };
+    device_id = device;
     wcom_cmd_set_app_delegate(&app);
     uint8_t byte;
     bool escaped = false;
