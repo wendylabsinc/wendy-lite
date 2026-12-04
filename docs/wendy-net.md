@@ -267,6 +267,22 @@ Wi-Fi mesh connections use TCP with TLS; BLE uses TLS over L2CAP. WendyOS peers
 also support Lite's TCP transport alongside their normal QUIC connections.
 Authentication and destination encryption apply across intermediate routers.
 
+### Connect a XIAO S3 relay over USB
+
+Use the native USB port on an enrolled XIAO S3 with the USB mesh carrier
+enabled in its firmware. The source-build profile is
+`boards/seeed_xiao_esp32s3_usb_relay.cfg`. Match the flash layout and PSRAM
+settings to your module.
+
+Plug the relay into a participating WendyOS host or a laptop signed in to the
+same organization. On the laptop, run `wendy net connect`. Check
+`wendy net topology --local-cli` on the laptop or `wendy net topology --device
+<host>` on WendyOS for an authenticated `lite-usb` peer. A remote camera reached
+over ESP-NOW keeps its own identity. Select that camera from
+`wendy discover --type mesh` to list or stream its channels. The XIAO camera
+serves one video subscriber per channel and accepts a concurrent management
+connection.
+
 ## Guest applications and small-device limits
 
 Guests can publish TCP/UDP listeners and browse remote services using the
