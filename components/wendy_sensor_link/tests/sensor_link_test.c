@@ -11,7 +11,7 @@
 #include "cam_loop.h"
 #include "mic.h"
 #include "wendy_com_sensor.h"
-#include "wendy_core_sensor.h"
+#include "wendy_sensor.h"
 #include "wendy_sensor_link.h"
 
 static const struct wcom_sensor_link_delegate *delegate;
@@ -32,8 +32,8 @@ static bool camera_buffer_held, stream_open;
 static int stream_client;
 static uint32_t stream_channel;
 static unsigned stream_begins, stream_ends, frame_pushes;
-static WendyComResult begin_result = WendyComResult_WENDY_COM_RESULT_OK;
-static void (*frame_done)(uint32_t channel_id);
+static enum wendy_sensor_result begin_result = WENDY_SENSOR_OK;
+static wendy_sensor_done_t frame_done;
 static void (*while_frame_pending)(void);
 static unsigned stop_phase;
 static bool stop_by_disconnect;
@@ -67,6 +67,10 @@ int64_t esp_timer_get_time(void) { return mock_now; }
 
 esp_err_t cam_capture_init(void) { camera_inits++; return camera_init_result; }
 void cam_capture_deinit(void) { camera_deinits++; }
+#if CONFIG_WENDY_SENSOR_LINK_FIREBEETLE_P4
+esp_err_t cam_capture_start(void) { return ESP_OK; }
+void cam_capture_stop(void) { assert(!camera_buffer_held); }
+#endif
 esp_err_t mic_init(void) { mic_inits++; return mic_init_result; }
 void mic_deinit(void) { mic_deinits++; }
 
@@ -83,8 +87,8 @@ esp_err_t cam_capture_retrieve_jpeg_frame(const uint8_t **jpeg, size_t *size,
     camera_buffer_held = true;
     *jpeg = jpeg_frame;
     *size = sizeof(jpeg_frame);
-    *width = 640;
-    *height = 480;
+    *width = CAM_FRAME_WIDTH;
+    *height = CAM_FRAME_HEIGHT;
     return ESP_OK;
 }
 
@@ -123,7 +127,7 @@ void mic_stop(void)
     mic_stops++;
 }
 
-void wendy_core_register_sensor_link_source(const struct wcom_sensor_link_delegate *source)
+void wendy_sensor_register_source(const struct wcom_sensor_link_delegate *source)
 {
     assert(sender_tasks[0] && sender_tasks[1] && !delegate);
     delegate = source;
@@ -221,35 +225,36 @@ void vTaskDelay(TickType_t ticks)
 
 void wcom_exec(struct wcom_operation *operation) { operation->func(operation); }
 
-WendyComResult wcom_sensor_stream_begin(int client, uint32_t channel)
+enum wendy_sensor_result wendy_sensor_stream_begin(int client, uint32_t channel)
 {
     assert(!stream_open && !frame_done);
     stream_begins++;
-    if (begin_result != WendyComResult_WENDY_COM_RESULT_OK) return begin_result;
+    if (begin_result != WENDY_SENSOR_OK) return begin_result;
     stream_open = true;
     stream_client = client;
     stream_channel = channel;
-    return WendyComResult_WENDY_COM_RESULT_OK;
+    return WENDY_SENSOR_OK;
 }
 
-WendyComResult wcom_sensor_stream_end(int client, uint32_t channel)
+void wendy_sensor_stream_end(int client, uint32_t channel, wendy_sensor_done_t done)
 {
-    assert(stream_open);
+    assert(stream_open && done);
     assert(client == stream_client && channel == stream_channel);
     stream_open = false;
     stream_ends++;
-    return WendyComResult_WENDY_COM_RESULT_OK;
+    done(client, channel, WENDY_SENSOR_OK);
 }
 
-WendyComResult wendy_core_sensor_stream_try_push(int client, uint32_t channel, const void *data,
-                                  size_t size, uint64_t timestamp,
-                                  void (*done)(uint32_t))
+void wendy_sensor_stream_push(int client, uint32_t channel, const void *data,
+                              size_t size, uint64_t timestamp, wendy_sensor_done_t done)
 {
     assert(stream_open && !frame_done && done);
     assert(client == stream_client && channel == stream_channel);
     if (reject_push) {
+        // A refusal hands the buffer back through done, before push returns.
         assert(unsubscribe(client, channel) == WCOM_SENSOR_LINK_OK);
-        return WendyComResult_WENDY_COM_RESULT_BUSY;
+        done(client, channel, WENDY_SENSOR_BUSY);
+        return;
     }
     if (channel == 0) {
         assert(data == jpeg_frame && size == sizeof(jpeg_frame));
@@ -267,12 +272,12 @@ WendyComResult wendy_core_sensor_stream_try_push(int client, uint32_t channel, c
         assert(unsubscribe(client, channel) == WCOM_SENSOR_LINK_OK);
         frame_done = NULL;
         mock_now += completion_latency_us;
-        done(channel);
+        done(client, channel, WENDY_SENSOR_OK);
+        // Counted as soon as done reports the frame, even before push returns.
         struct wendy_sensor_link_stats stats;
         assert(wendy_sensor_link_get_stats(channel, &stats) == ESP_OK);
-        assert(stats.frames_submitted == 0 && stats.frames_completed == 0);
+        assert(stats.frames_submitted == 1 && stats.frames_completed == 1);
     }
-    return WendyComResult_WENDY_COM_RESULT_OK;
 }
 
 static void run_sender_until_idle(uint32_t channel)
@@ -299,7 +304,7 @@ static void check_manifest(bool camera, bool microphone)
         assert(sensor->channel_id == 0 && sensor->input_id == 0);
         assert(!strcmp(sensor->name, "camera") && sensor->format_kind == WCOM_SENSOR_FORMAT_VIDEO);
         assert(sensor->format.video.codec == wendy_lite_sensorlink_VideoFormat_Codec_MJPEG);
-        assert(sensor->format.video.width == 640 && sensor->format.video.height == 480);
+        assert(sensor->format.video.width == CAM_FRAME_WIDTH && sensor->format.video.height == CAM_FRAME_HEIGHT);
     }
     if (microphone) {
         const struct wcom_sensor_descriptor *sensor = &sensors[i++];
@@ -439,10 +444,10 @@ static void stop_with_frame_in_flight(void)
     }
     assert(stop_phase == 2);
     assert(stream_ends == 1 && !stream_open);
-    void (*done)(uint32_t) = frame_done;
+    wendy_sensor_done_t done = frame_done;
     frame_done = NULL;
     mock_now += completion_latency_us;
-    done(stream_channel);
+    done(stream_client, stream_channel, WENDY_SENSOR_OK);
 }
 
 static void test_stats(bool rejected, bool inline_done, bool capture_failed)
@@ -510,7 +515,7 @@ static void test_microphone_catch_up(size_t queued)
 static void test_stream_begin_failure(void)
 {
     initialize();
-    begin_result = WendyComResult_WENDY_COM_RESULT_BUSY;
+    begin_result = WENDY_SENSOR_BUSY;
     assert(subscribe(7, 1) == WCOM_SENSOR_LINK_OK);
     run_sender_until_idle(1);
     assert(stream_begins == 1 && !stream_ends && !frame_pushes);

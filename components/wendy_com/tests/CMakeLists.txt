@@ -10,28 +10,28 @@ target_compile_options(service_description_success_test PRIVATE -UNDEBUG -Wall -
 add_test(NAME service_description_success COMMAND service_description_success_test)
 
 add_executable(sensor_stream_test sensor_stream_test.c ../src/wendy_com_sensor.c
-    ../../wendy_core/src/wendy_core_sensor.c ../src/sensorlink.pb.c
+    ../../wendy_native_api/src/wendy_sensor.c ../src/sensorlink.pb.c
     ../../nanopb/pb_common.c ../../nanopb/pb_encode.c ../../nanopb/pb_decode.c)
 target_include_directories(sensor_stream_test PRIVATE sensor_stubs ../include
-    ../../wendy_core/include ../../nanopb)
+    ../../wendy_native_api/include ../../nanopb)
 target_compile_options(sensor_stream_test PRIVATE -UNDEBUG -Wall -Wextra -Werror
     -Wno-unused-parameter)
 target_link_libraries(sensor_stream_test PRIVATE Threads::Threads)
 foreach(scenario parallel independent_links busy cancel cancel_deferred disconnect
-        link_failure core_queue core_parallel timed sample_time)
+        link_failure core_queue core_parallel core_begin_race timed sample_time)
     add_test(NAME sensor_stream_${scenario} COMMAND sensor_stream_test ${scenario})
     set_tests_properties(sensor_stream_${scenario} PROPERTIES TIMEOUT 10)
 endforeach()
 
 add_executable(sensor_stream_coalesced_test sensor_stream_test.c ../src/wendy_com_sensor.c
-    ../../wendy_core/src/wendy_core_sensor.c ../src/sensorlink.pb.c
+    ../../wendy_native_api/src/wendy_sensor.c ../src/sensorlink.pb.c
     ../../nanopb/pb_common.c ../../nanopb/pb_encode.c ../../nanopb/pb_decode.c)
 target_include_directories(sensor_stream_coalesced_test PRIVATE sensor_stubs ../include
-    ../../wendy_core/include ../../nanopb)
+    ../../wendy_native_api/include ../../nanopb)
 target_compile_definitions(sensor_stream_coalesced_test PRIVATE CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3=1)
 target_compile_options(sensor_stream_coalesced_test PRIVATE -UNDEBUG -Wall -Wextra -Werror -Wno-unused-parameter)
 target_link_libraries(sensor_stream_coalesced_test PRIVATE Threads::Threads)
-foreach(scenario parallel independent_links busy cancel cancel_deferred disconnect link_failure core_queue core_parallel timed)
+foreach(scenario parallel independent_links busy cancel cancel_deferred disconnect link_failure core_queue core_parallel core_begin_race timed)
     add_test(NAME sensor_coalesced_${scenario} COMMAND sensor_stream_coalesced_test ${scenario})
     set_tests_properties(sensor_coalesced_${scenario} PROPERTIES TIMEOUT 10)
 endforeach()
@@ -66,3 +66,22 @@ foreach(target sensor_stream_test sensor_stream_coalesced_test)
     endforeach()
     add_test(NAME ${target}_mixed_links COMMAND ${target} independent_links mixed)
 endforeach()
+
+add_executable(hosted_companion_test ../../wendy_core/tests/hosted_companion_test.c
+    ../../wendy_core/src/hosted_companion.c)
+target_include_directories(hosted_companion_test PRIVATE ../../wendy_core/src
+    ../../wendy_core/tests/hosted_stubs ../../wendy_pki/tests/stubs ../include ../../nanopb)
+target_compile_options(hosted_companion_test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+add_test(NAME hosted_companion COMMAND hosted_companion_test)
+
+add_executable(wendy_com_permissions_test permissions_test.c
+    ../src/wendy_com_msg.pb.c ../src/sensorlink.pb.c
+    ../../nanopb/pb_common.c ../../nanopb/pb_encode.c ../../nanopb/pb_decode.c)
+target_include_directories(wendy_com_permissions_test PRIVATE stubs ../../wendy_pki/tests/stubs
+    ../include ../../wendy_pki/include ../../wendy_conf/include ../../wendy_stdio/include ../../nanopb)
+target_compile_definitions(wendy_com_permissions_test PRIVATE CONFIG_WENDY_COM_TASK_PRIORITY=1
+    CONFIG_WENDY_COM_TASK_CORE_AFFINITY=0)
+# The link's eventfd wakeups and drains intentionally discard their counts.
+target_compile_options(wendy_com_permissions_test PRIVATE -UNDEBUG -Wall -Wextra -Werror
+    -Wno-unused-parameter -Wno-unused-function -Wno-unused-result)
+add_test(NAME wendy_com_permissions COMMAND wendy_com_permissions_test)

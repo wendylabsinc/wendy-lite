@@ -54,7 +54,7 @@ target_link_libraries(cert_bundle PUBLIC tfpsacrypto)
 add_library(net_common STATIC ../../wendy_net_common/src/memory.c ../../wendy_net_common/src/runtime_memory.c ../../wendy_net_common/src/binary.c)
 target_include_directories(net_common PUBLIC ../../wendy_net_common/include)
 target_link_libraries(net_common PUBLIC Threads::Threads)
-add_library(pki STATIC ../src/wendy_pki_est.c ../src/wendy_pki_clock_observation.c ../src/wendy_pki_certificate_time.c ../src/wendy_pki_operator_crypto.c ../src/wendy_pki_issuers.c ../src/wendy_pki_work.c ../src/wendy_pki_tls_input.c ../src/wendy_pki_public_read.c ../src/wendy_pki_public_index.c ${PKI_VERIFIER} ../src/wendy_lite_grant.c ../src/wendy_lite_authority.c ../src/wendy_pki_crypto.c ../src/wendy_operator_auth.c ../src/wendy_pki_mesh_crypto.c)
+add_library(pki STATIC ../src/wendy_pki_resumption.c ../src/wendy_pki_session_store.c ../src/wendy_pki_est.c ../src/wendy_pki_clock_observation.c ../src/wendy_pki_certificate_time.c ../src/wendy_pki_operator_crypto.c ../src/wendy_pki_issuers.c ../src/wendy_pki_work.c ../src/wendy_pki_tls_input.c ../src/wendy_pki_public_read.c ../src/wendy_pki_public_index.c ${PKI_VERIFIER} ../src/wendy_lite_grant.c ../src/wendy_lite_authority.c ../src/wendy_pki_crypto.c ../src/wendy_operator_auth.c ../src/wendy_pki_mesh_crypto.c)
 target_include_directories(pki PUBLIC ../include stubs ../../wendy_conf/include ../../nanopb)
 target_compile_definitions(pki PUBLIC WENDY_PKI_MEMORY_HOST_SCOPE_TEST=1)
 target_link_libraries(pki PUBLIC net_common cert_bundle mbedtls mbedx509 tfpsacrypto Threads::Threads)
@@ -197,23 +197,22 @@ add_library(capability_proto STATIC ../../wendy_com/src/wendy_com_msg.pb.c
     ../../wendy_com/src/sensorlink.pb.c
     ../../nanopb/pb_common.c ../../nanopb/pb_decode.c ../../nanopb/pb_encode.c)
 target_include_directories(capability_proto PUBLIC ../../wendy_com/include ../../nanopb)
-function(add_capabilities_test name pki cloud wifi mldsa65 spiram reset_supported cloud_supported mldsa_supported)
+function(add_capabilities_test name pki cloud wifi mldsa65 reset_supported cloud_supported mldsa_supported)
     add_executable(${name} capabilities_test.c)
     target_link_libraries(${name} PRIVATE capability_proto)
     target_compile_definitions(${name} PRIVATE CONFIG_WENDY_PKI=${pki}
         CONFIG_WENDY_CLOUD=${cloud} CONFIG_WENDY_WIFI_ENABLED=${wifi}
-        CONFIG_MBEDTLS_SSL_TLS1_3_SIG_MLDSA65=${mldsa65} CONFIG_SPIRAM=${spiram}
+        CONFIG_MBEDTLS_SSL_TLS1_3_SIG_MLDSA65=${mldsa65}
         EXPECT_RESET=${reset_supported} EXPECT_CLOUD=${cloud_supported}
         EXPECT_MLDSA=${mldsa_supported})
     add_test(NAME ${name} COMMAND ${name})
 endfunction()
-add_capabilities_test(enrollment_capabilities_enabled 1 1 1 0 1 1 1 0)
-add_capabilities_test(enrollment_capabilities_cloud_disabled 1 0 1 0 1 1 0 0)
-add_capabilities_test(enrollment_capabilities_wifi_disabled 1 1 0 0 1 1 0 0)
-add_capabilities_test(enrollment_capabilities_pki_disabled 0 1 1 0 1 0 0 0)
-add_capabilities_test(enrollment_capabilities_mldsa65 1 1 1 1 1 1 1 1)
-add_capabilities_test(enrollment_capabilities_mldsa65_no_psram 1 1 1 1 0 1 1 0)
-add_capabilities_test(enrollment_capabilities_mldsa65_pki_disabled 0 1 1 1 1 0 0 0)
+add_capabilities_test(enrollment_capabilities_enabled 1 1 1 0 1 1 0)
+add_capabilities_test(enrollment_capabilities_cloud_disabled 1 0 1 0 1 0 0)
+add_capabilities_test(enrollment_capabilities_wifi_disabled 1 1 0 0 1 0 0)
+add_capabilities_test(enrollment_capabilities_pki_disabled 0 1 1 0 0 0 0)
+add_capabilities_test(enrollment_capabilities_mldsa65 1 1 1 1 1 1 1)
+add_capabilities_test(enrollment_capabilities_mldsa65_pki_disabled 0 1 1 1 0 0 0)
 
 add_executable(link_permissions_test ../../wendy_com/tests/permissions_test.c)
 target_include_directories(link_permissions_test PRIVATE ../../wendy_com/tests/stubs stubs
@@ -555,3 +554,15 @@ target_include_directories(clock_observation_unavailable_test PRIVATE ../src)
 target_compile_options(clock_observation_unavailable_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
 target_link_libraries(clock_observation_unavailable_test PRIVATE pki)
 add_test(NAME pki_clock_observation_unavailable COMMAND clock_observation_unavailable_test)
+
+add_executable(resumption_interop_test resumption_interop_test.c ${PKI_TLS}
+    "${IDF_COMPONENTS}/http_parser/http_parser.c")
+target_include_directories(resumption_interop_test PRIVATE ../src "${IDF_COMPONENTS}/http_parser")
+target_link_libraries(resumption_interop_test PRIVATE pki)
+target_compile_definitions(resumption_interop_test PRIVATE WENDY_MESH_TEST_LOG=1)
+target_compile_options(resumption_interop_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+foreach(role client server pair leaf-server)
+    add_test(NAME pki_ble_resumption_${role} COMMAND "${GO_EXECUTABLE}" run
+        "${CMAKE_CURRENT_LIST_DIR}/resumption_interop_driver.go" "$<TARGET_FILE:resumption_interop_test>" mldsa65 ${role})
+    set_tests_properties(pki_ble_resumption_${role} PROPERTIES TIMEOUT 90)
+endforeach()

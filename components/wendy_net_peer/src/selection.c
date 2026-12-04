@@ -6,11 +6,13 @@
 #define FAILURE_PENALTY_MS WN_CANDIDATE_FAILURE_PENALTY_MS
 #define FAILURE_RETRY_MS 5000
 
-bool wn_link_replaces(const char *self, const char *peer, bool incumbent_incoming,
-                      bool replacement_incoming)
+bool wn_link_replaces(enum wn_medium medium, const char *self, const char *peer,
+                      bool incumbent_incoming, bool replacement_incoming)
 {
-    return incumbent_incoming != replacement_incoming &&
-           replacement_incoming == (strcmp(self, peer) > 0);
+    int order = strcmp(self, peer);
+    bool preferred_incoming = medium == WN_BLE ? order < 0 : order > 0;
+    return order != 0 && incumbent_incoming != replacement_incoming &&
+           replacement_incoming == preferred_incoming;
 }
 
 void wn_selection_init(struct wn_selection *s)
@@ -21,7 +23,8 @@ void wn_selection_init(struct wn_selection *s)
 
 static bool live(const struct wn_candidate *c, int64_t now)
 {
-    return c->address[0] && now >= c->seen_ms && now - c->seen_ms < CANDIDATE_LIFETIME_MS;
+    int64_t lifetime = c->medium == WN_ESPNOW ? 5000 : CANDIDATE_LIFETIME_MS;
+    return c->address[0] && now >= c->seen_ms && now - c->seen_ms < lifetime;
 }
 
 static bool recent_failure(const struct wn_candidate *c, int64_t now)
@@ -39,7 +42,7 @@ int wn_candidate_seen(struct wn_selection *s, const struct wn_candidate *hint, i
         !memchr(hint->address, 0, sizeof hint->address) ||
         !memchr(hint->device, 0, sizeof hint->device) || !hint->port || !hint->cost ||
         hint->cost == UINT16_MAX ||
-        (hint->medium != WN_LAN && hint->medium != WN_BLE && hint->medium != WN_NAN))
+        (hint->medium != WN_LAN && hint->medium != WN_BLE && hint->medium != WN_NAN && hint->medium != WN_ESPNOW))
         return -1;
     uint8_t uuid[16];
     if (hint->device[0] && wn_uuid_parse(hint->device, uuid))

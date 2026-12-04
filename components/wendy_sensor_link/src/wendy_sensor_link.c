@@ -7,7 +7,7 @@
 #include "cam_capture.h"
 #include "cam_loop.h"
 #include "mic.h"
-#include "wendy_core_sensor.h"
+#include "wendy_sensor.h"
 
 static const char *TAG = "wendy_sensor_link";
 
@@ -136,7 +136,7 @@ esp_err_t wendy_sensor_link_init(void)
         return err;
     }
 
-    wendy_core_register_sensor_link_source(&s_delegate);
+    wendy_sensor_register_source(&s_delegate);
     s_initialized = true;
     return ESP_OK;
 }

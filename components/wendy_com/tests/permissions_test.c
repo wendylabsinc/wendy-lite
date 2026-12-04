@@ -56,6 +56,8 @@ static void identity(const char **id, const char **name, const char **display, c
 { management_calls++; }
 static void info(const char **os, const char **version, const char **arch, const char **target,
                  bool *wasm, bool *native) { management_calls++; }
+static void build_info(const char **version, const char **profile, const char **tool)
+{ management_calls++; }
 static enum wcom_sensor_link_result manifest(struct wcom_sensor_descriptor *sensors, size_t max, size_t *count)
 { sensor_calls++; *count = 0; return WCOM_SENSOR_LINK_OK; }
 static enum wcom_sensor_link_result subscribe(int id, const uint32_t *channels, size_t count)
@@ -188,6 +190,9 @@ static void check_device_commands(struct wire *wire, int id, uint8_t channel)
                                                          : WendyComResult_WENDY_COM_RESULT_BAD_STATE));
         assert(management_calls == initial_management);
     }
+    assert(command(wire, id, channel, WendyComCommand_get_build_info_tag) ==
+           WendyComResult_WENDY_COM_RESULT_BAD_STATE);
+    assert(management_calls == initial_management);
     assert(sensor_calls == initial_sensors + 3);
     /* Preserve a source's busy result through dispatch and wire encoding. */
     subscription_result = WCOM_SENSOR_LINK_BUSY;
@@ -204,6 +209,35 @@ static void check_device_commands(struct wire *wire, int id, uint8_t channel)
     assert(command(wire, id, channel, WendyComCommand_sensor_link_get_manifest_tag) == WendyComResult_WENDY_COM_RESULT_OK);
 }
 
+static unsigned radio_writes, radio_ends, radio_aborts;
+
+static WendyComResult radio_get(WendyComHostedCompanionInfo *out)
+{
+    strcpy(out->build_id, "factory");
+    return WendyComResult_WENDY_COM_RESULT_OK;
+}
+
+static WendyComResult radio_begin(size_t size)
+{
+    assert(size == 5);
+    return WendyComResult_WENDY_COM_RESULT_OK;
+}
+
+static WendyComResult radio_write(size_t offset, const uint8_t *data, size_t size)
+{
+    assert(offset == 0 && size == 5 && memcmp(data, "input", 5) == 0);
+    radio_writes++;
+    return WendyComResult_WENDY_COM_RESULT_OK;
+}
+
+static WendyComResult radio_end(void)
+{
+    radio_ends++;
+    return WendyComResult_WENDY_COM_RESULT_OK;
+}
+
+static void radio_abort(void) { radio_aborts++; }
+
 int main(void)
 {
     static struct wcom_state_change_handler observer = {.func = connected};
@@ -215,6 +249,7 @@ int main(void)
         .on_app_push_end = managed, .on_app_start = managed, .on_app_stop = managed,
         .on_conf_push_begin = conf_begin, .on_conf_push_data = push_data, .on_conf_push_end = managed,
         .on_get_device_identity = identity, .on_get_device_info = info,
+        .on_get_build_info = build_info,
     };
     static const struct wcom_sensor_link_delegate sensors = {
         .on_sensor_link_get_manifest = manifest, .on_sensor_link_subscribe = subscribe,
@@ -269,6 +304,11 @@ int main(void)
     resetting = false;
     assert(command(&wire, full, 0, WendyComCommand_conf_push_begin_tag) == WendyComResult_WENDY_COM_RESULT_BAD_STATE);
     assert(command(&wire, full, 0, WendyComCommand_enrollment_challenge_tag) == WendyComResult_WENDY_COM_RESULT_BAD_STATE);
+    assert(command(&wire, full, 0, WendyComCommand_get_hosted_companion_tag) == WendyComResult_WENDY_COM_RESULT_BAD_STATE);
+    assert(command(&wire, full, 0, WendyComCommand_hosted_companion_ota_begin_tag) == WendyComResult_WENDY_COM_RESULT_BAD_STATE);
+    assert(command(&wire, full, 0, WendyComCommand_hosted_companion_ota_write_tag) == WendyComResult_WENDY_COM_RESULT_BAD_STATE);
+    assert(command(&wire, full, 0, WendyComCommand_hosted_companion_ota_end_tag) == WendyComResult_WENDY_COM_RESULT_BAD_STATE);
+    assert(management_calls == initial_management + 1);
     WendyComMessage wifi = WendyComMessage_init_zero;
     wifi.which_msg = WendyComMessage_command_tag;
     wifi.msg.command.which_params = WendyComCommand_conf_push_begin_tag;
@@ -277,6 +317,9 @@ int main(void)
     assert(exchange(&wire, full, 0, &wifi).msg.response.result == WendyComResult_WENDY_COM_RESULT_OK);
     assert(last_wifi_only);
     assert(command(&wire, full, 0, WendyComCommand_conf_push_end_tag) == WendyComResult_WENDY_COM_RESULT_OK);
+    initial_management = management_calls;
+    assert(command(&wire, full, 0, WendyComCommand_get_build_info_tag) == WendyComResult_WENDY_COM_RESULT_OK);
+    assert(management_calls == initial_management + 1);
     wcom_remove_link(full);
     expected_permission = WCOM_LINK_PERMISSION_SENSOR_ONLY;
     device = wcom_add_socket_link_with_permission(&ops, &wire, NULL, expected_permission);
@@ -315,7 +358,36 @@ int main(void)
     assert(exchange(&wire, local, 0, &config).msg.response.result == WendyComResult_WENDY_COM_RESULT_OK);
     assert(!last_wifi_only);
     assert(command(&wire, local, 0, WendyComCommand_conf_push_end_tag) == WendyComResult_WENDY_COM_RESULT_OK);
+    static const struct wcom_hosted_companion_delegate radio = {
+        .on_get = radio_get, .on_begin = radio_begin, .on_write = radio_write,
+        .on_end = radio_end, .on_abort = radio_abort,
+    };
+    assert(command(&wire, local, 0, WendyComCommand_hosted_companion_ota_begin_tag) == WendyComResult_WENDY_COM_RESULT_BAD_STATE);
+    wcom_cmd_set_hosted_companion_delegate(&radio);
+    assert(command(&wire, local, 0, WendyComCommand_get_hosted_companion_tag) == WendyComResult_WENDY_COM_RESULT_OK);
+
+    WendyComMessage begin = WendyComMessage_init_zero;
+    begin.which_msg = WendyComMessage_command_tag;
+    begin.msg.command.which_params = WendyComCommand_hosted_companion_ota_begin_tag;
+    begin.msg.command.params.hosted_companion_ota_begin.size = 5;
+    assert(exchange(&wire, local, 0, &begin).msg.response.result == WendyComResult_WENDY_COM_RESULT_OK);
+    assert(command(&wire, local, 0, WendyComCommand_app_push_begin_tag) == WendyComResult_WENDY_COM_RESULT_BUSY);
+    assert(command(&wire, local, 0, WendyComCommand_app_push_end_tag) == WendyComResult_WENDY_COM_RESULT_BUSY);
+    assert(command(&wire, local, 0, WendyComCommand_conf_push_begin_tag) == WendyComResult_WENDY_COM_RESULT_BUSY);
+    assert(wcom_cmd_hosted_companion_ota_end(-1) == WendyComResult_WENDY_COM_RESULT_BUSY);
+
+    WendyComMessage chunk = WendyComMessage_init_zero;
+    chunk.which_msg = WendyComMessage_command_tag;
+    chunk.msg.command.which_params = WendyComCommand_hosted_companion_ota_write_tag;
+    chunk.msg.command.params.hosted_companion_ota_write.data.funcs.encode = encode_input;
+    assert(exchange(&wire, local, 0, &chunk).msg.response.result == WendyComResult_WENDY_COM_RESULT_OK);
+    assert(radio_writes == 1);
+    assert(command(&wire, local, 0, WendyComCommand_hosted_companion_ota_end_tag) == WendyComResult_WENDY_COM_RESULT_OK);
+    assert(radio_ends == 1);
+    assert(exchange(&wire, local, 0, &begin).msg.response.result == WendyComResult_WENDY_COM_RESULT_OK);
     wcom_remove_link(local);
+    assert(radio_aborts == 1);
+    uart_wire = NULL;
     close(descriptors[0]); close(descriptors[1]);
     assert(disconnected_calls > 0);
     return 0;
