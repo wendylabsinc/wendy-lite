@@ -331,14 +331,22 @@ idf.py monitor
 On the ESP32-S31, add `--preview` after `idf.py`, as in the
 [ESP32-S31 notes](#esp32-s31-notes).
 
-### Seeed XIAO ESP32S3 SensorLink
+## SensorLink
 
-The `seeed_xiao_esp32s3_native` board overlay and released
-`esp32s3_seeed_xiao_native` firmware bundle SensorLink support for the XIAO
-ESP32S3 Sense expansion board. Channel 0 streams 800×600 MJPEG video. Channel 1
+The Seeed Studio XIAO ESP32S3 Sense board streams its camera and its
+microphone over SensorLink. Channel 0 streams 800×600 MJPEG video. Channel 1
 streams signed 16-bit little-endian PCM audio at 16 kHz, mono, in chunks of
 20 ms or more. The two are separate inputs and can stream at the same time,
 to one client or to two.
+
+To build the firmware with SensorLink, select the XIAO with
+`sensor_link_av=true` (see [Pick a target and a board](#pick-a-target-and-a-board)):
+
+```sh
+tools/configure.py board=seeed_xiao wendy_net=true sensor_link_av=true \
+  cloud_tunnel=true chain_algorithm=ml_dsa
+idf.py build
+```
 
 After enrolling the device, use a Wendy CLI with SensorLink camera/audio support:
 
@@ -351,20 +359,19 @@ wendy device audio listen --device wendy-lite:<device-hostname>.local --id 1
 USB also works with `--device wendy-lite:/dev/cu.usbmodem101`, using your board's
 serial port. Streaming stops on unsubscribe or disconnect. Sensors that fail to
 initialize are omitted from the manifest, and device management still starts.
-The PDM microphone has no presence detection, so a board without the Sense
-expansion can still advertise its audio channel without producing useful audio.
+The PDM microphone has no presence detection, so a XIAO ESP32S3 without the
+Sense expansion board can still advertise its audio channel without producing
+useful audio.
 
 Camera initialization runs before networking to reserve contiguous DMA memory.
-JPEG buffers use PSRAM with direct PSRAM DMA disabled. The board overlay also
-reserves 96 KiB of internal RAM for stacks and DMA and limits Wi-Fi buffers to
-match the native SensorLink app. The Korvo-1 overlay has its own SensorLink backend;
-other board overlays leave SensorLink disabled.
-Configure a fresh build to apply these defaults, as described above.
+JPEG buffers use PSRAM with direct PSRAM DMA disabled. The XIAO configuration
+also reserves 96 KiB of internal RAM for stacks and DMA and limits the Wi-Fi
+buffers.
 
-`wendy_core_init()` starts SensorLink, so a native app also keeps the camera and
-microphone. Put `CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3=y` and the board's PSRAM
-and memory settings above in the app's `sdkconfig.defaults`. An app that drives
-the camera or microphone itself leaves this option off (the default).
+The ESP32-S31-Korvo-1 has its own SensorLink backend, see
+[ESP32-S31-Korvo-1 V1.1](#esp32-s31-korvo-1-v11).
+
+## Target/Board specific notes
 
 ### ESP32-C61 notes
 
