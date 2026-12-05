@@ -98,6 +98,7 @@ struct wendy_pki_connection
     uint8_t *mesh_roots;
     size_t mesh_roots_size;
     bool compact_records, allow_operator_router;
+    bool local_classical_lite, peer_classical_lite, peer_lite_issuer;
     size_t retained_input_record;
     /* Temporary native-DER setup guard. Cleanup owns it until ssl_setup. */
     unsigned char *setup_input_reservation;
@@ -111,6 +112,15 @@ struct wendy_pki_connection
     uint8_t public_anchor;
     bool lazy_trust;
 };
+static inline bool pki_ble_key_exchange_allowed(const wendy_pki_connection *c,
+                                                bool peer_classical_lite)
+{
+    uint16_t group = c->ssl.MBEDTLS_PRIVATE(wendy_tls13_group);
+    return !c->stream.ble_carrier ||
+           group == MBEDTLS_SSL_IANA_TLS_GROUP_X25519MLKEM768 ||
+           (group == MBEDTLS_SSL_IANA_TLS_GROUP_X25519 &&
+            (c->local_classical_lite || peer_classical_lite));
+}
 static inline int pki_limit_session(wendy_pki_connection *c, time_t now, int64_t monotonic)
 {
     time_t expires = c->device_expires;

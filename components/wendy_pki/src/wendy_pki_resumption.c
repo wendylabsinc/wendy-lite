@@ -1,4 +1,5 @@
 #include "wendy_pki_internal.h"
+#include "wendy_pki_parsed_identity.h"
 #include "wendy_pki_resumption.h"
 #include "wendy_pki_issuers.h"
 #include "wendy_pki_session_store.h"
@@ -33,6 +34,7 @@ struct saved_session {
     int64_t authentication_deadline;
     uint32_t tls_size;
     uint16_t alpn_size;
+    bool peer_classical_lite;
     uint8_t alpn[255];
     uint8_t tls[];
 };
@@ -40,7 +42,7 @@ struct pki_resumption {
     uint8_t scope[32];
     struct wendy_pki_mesh_peer peer;
     int64_t authentication_deadline;
-    bool candidate, client_started;
+    bool candidate, client_started, peer_classical_lite;
     uint16_t alpn_size;
     uint8_t alpn[256];
     const char *protocols[14];
@@ -78,6 +80,7 @@ static int snapshot_peer(wendy_pki_connection *c)
     if (c->authenticated_peer) {
         if (!valid_peer(c, c->authenticated_peer, c->session_deadline_us)) return -1;
         r->peer = *c->authenticated_peer;
+        r->peer_classical_lite = c->peer_classical_lite;
         r->authentication_deadline = c->session_deadline_us;
         r->candidate = true;
         return 0;
@@ -123,6 +126,7 @@ static int snapshot_peer(wendy_pki_connection *c)
     if (!valid_peer(c, &peer, deadline))
         return -1;
     r->peer = peer;
+    r->peer_classical_lite = c->peer_lite_issuer && pki_classical_lite_leaf(leaf, c->mesh_tenant);
     r->authentication_deadline = deadline;
     r->candidate = true;
     return 0;
@@ -141,6 +145,7 @@ static int serialize_session(void *context, void *bytes, size_t size)
     if (size != sizeof *saved + input->tls_size ||
         !input->alpn_size || input->alpn_size > sizeof saved->alpn) return -1;
     saved->peer = input->resumption->peer;
+    saved->peer_classical_lite = input->resumption->peer_classical_lite;
     saved->authentication_deadline = input->resumption->authentication_deadline;
     saved->alpn_size = (uint16_t)input->alpn_size;
     memcpy(saved->alpn, input->alpn, input->alpn_size);
@@ -203,6 +208,7 @@ static int load_server_session(void *context, const void *bytes, size_t size)
         !valid_peer(c, &saved->peer, saved->authentication_deadline)) return -1;
     if (mbedtls_ssl_session_load(load->session, saved->tls, saved->tls_size)) return -1;
     c->resumption->peer = saved->peer;
+    c->resumption->peer_classical_lite = saved->peer_classical_lite;
     c->resumption->authentication_deadline = saved->authentication_deadline;
     c->resumption->alpn_size = saved->alpn_size;
     memcpy(c->resumption->alpn, saved->alpn, saved->alpn_size);
@@ -303,7 +309,8 @@ void pki_resumption_before_step(wendy_pki_connection *c)
     const char *chosen = mbedtls_ssl_get_alpn_protocol(&c->ssl);
     /* Issuer-hint aliases share the canonical NUL-terminated application
      * prefix. Operator router and application protocols never qualify. */
-    if (!chosen || strcmp(chosen, CARRIER_ALPN) || snapshot_peer(c))
+    if (!chosen || strcmp(chosen, CARRIER_ALPN) || snapshot_peer(c) ||
+        !pki_ble_key_exchange_allowed(c, c->resumption->peer_classical_lite))
         mbedtls_ssl_conf_new_session_tickets(&c->config, 0);
 }
 int pki_resumption_finish(wendy_pki_connection *c, const char *expected, const char *protocol)
@@ -327,6 +334,7 @@ int pki_resumption_finish(wendy_pki_connection *c, const char *expected, const c
     c->authenticated_peer = &r->peer;
     memcpy(c->mesh_peer, r->peer.device, 37);
     c->peer_role = WENDY_PEER_ROLE_DEVICE;
+    c->peer_classical_lite = r->peer_classical_lite;
     c->operator_not_before = r->peer.not_before;
     c->operator_signing_not_before = r->peer.signing_not_before;
     c->operator_issuer_not_before = r->peer.issuer_not_before;
@@ -359,6 +367,7 @@ static int load_client_session(void *context, const void *bytes, size_t size)
     if (load->tls_result) return -1;
     struct pki_resumption *r = load->resumption;
     r->peer = saved->peer;
+    r->peer_classical_lite = saved->peer_classical_lite;
     r->authentication_deadline = saved->authentication_deadline;
     r->alpn_size = saved->alpn_size;
     memcpy(r->alpn, saved->alpn, saved->alpn_size);

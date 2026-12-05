@@ -268,15 +268,15 @@ rules:
 
       # esp-pqc mbedTLS. The chain_algorithm rule below sets ML-DSA-65
       # verification (identities/timestamps and ML-DSA-65/87 CAs).
-      # Device keys and relay grants remain P-256; PQ key exchange is not required.
+      # Prefer X25519MLKEM768 with the independently selected device identity.
       CONFIG_LIBOQS_ENABLED=y
       CONFIG_LIBOQS_ENABLE_SIG_ML_DSA=y
-      CONFIG_LIBOQS_ENABLE_KEM_ML_KEM=n
+      CONFIG_LIBOQS_ENABLE_KEM_ML_KEM=y
       CONFIG_LIBOQS_MLD_HEAP_TEMPORARIES=y
       CONFIG_LIBOQS_MLD_VERIFY_ONLY=y
       CONFIG_LIBOQS_MINIMAL_COMMON=y
       CONFIG_MBEDTLS_USE_BUNDLED_PQC=y
-      CONFIG_MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_GROUP_X25519MLKEM768=n
+      CONFIG_MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_GROUP_X25519MLKEM768=y
 
       # Device identity, enrollment and mTLS (pki-core).
       CONFIG_WENDY_PKI=y
