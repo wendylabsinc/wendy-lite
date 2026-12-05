@@ -118,14 +118,7 @@ static ssize_t write_bio(void *context, const void *bytes, size_t size)
     struct wna_channel *channel = context;
     if (channel->failed)
         return -1;
-    size_t room = wna_buffer_space(&channel->output);
-    if (!room)
-        return -3;
-    if (size > room)
-        size = room;
-    memcpy(channel->output.bytes + channel->output.size, bytes, size);
-    channel->output.size += size;
-    return (ssize_t)size;
+    return wna_buffer_append(&channel->output, bytes, size);
 }
 static void work(void *context)
 {
@@ -208,7 +201,7 @@ static bool tls_ready(struct native_flow *f, int need, bool reading)
         return f->channel.input.size || f->channel.eof ||
         (reading && wendy_pki_pending(f->connection));
     if (need == -3)
-        return wna_buffer_space(&f->channel.output) != 0;
+        return wna_buffer_available(&f->channel.output) != 0;
     return true;
 }
 static bool plaintext_ready(struct native_flow *f)
@@ -295,7 +288,7 @@ static int step(struct native_flow *f, int64_t now)
     if (f->state.phase != WNA_READY) {
         enum wna_effect effect =
             wna_next(&f->state, (uint64_t)now, f->channel.input.size || f->channel.eof,
-                     wna_buffer_space(&f->channel.output) != 0);
+                     wna_buffer_available(&f->channel.output) != 0);
         if (effect == WNA_CLOSE)
             return ending(f, "tls-state", now);
         if (effect == WNA_CRYPTO_PREPARE && !wnad_handshake_claim(f)) {
@@ -334,12 +327,32 @@ static int step(struct native_flow *f, int64_t now)
     int result = plaintext(f, now);
     return result < 0 ? ending(f, "plaintext-or-backend", now) : progress || result;
 }
+static struct native_flow *allocate_flow(void)
+{
+#if CONFIG_IDF_TARGET_ESP32S3
+    /* A relay-sized PSRAM BIO reduces small TCP_NODELAY sends when the
+     * native management endpoint writes encrypted records to its VIP. */
+    size_t capacity = CONFIG_WENDY_NET_TCP_RELAY_BUFFER_SIZE;
+    if (capacity > WNA_IO_BYTES &&
+        wendy_net_memory_scope_current().placement == WENDY_NET_MEMORY_EXTERNAL) {
+        struct native_flow *flow = wendy_net_calloc(1, sizeof *flow + 2 * capacity);
+        if (flow) {
+            uint8_t *storage = (uint8_t *)(flow + 1);
+            flow->channel.input.storage = storage;
+            flow->channel.output.storage = storage + capacity;
+            flow->channel.input.capacity = flow->channel.output.capacity = capacity;
+            return flow;
+        }
+    }
+#endif
+    return wendy_net_calloc(1, sizeof(struct native_flow));
+}
 int wendy_net_agent_poll(void)
 {
     int progress = 0, fd = take_pending();
     if (fd >= 0) {
         struct native_flow *f =
-            flow_count < CONFIG_WENDY_NET_APP_MAX_FLOWS ? wendy_net_calloc(1, sizeof *f) : NULL;
+            flow_count < CONFIG_WENDY_NET_APP_MAX_FLOWS ? allocate_flow() : NULL;
         if (!f)
             ESP_LOGD("net-native-agent", "native VIP admission unavailable: live=%u limit=%u",
                      flow_count, (unsigned)CONFIG_WENDY_NET_APP_MAX_FLOWS);
@@ -402,7 +415,7 @@ void wendy_net_agent_watch(fd_set *rd, fd_set *wr, int *maximum, int64_t *deadli
     for (struct native_flow *f = flows; f; f = f->next) {
         if (f->state.lent || f->disposing)
             continue;
-        if (wna_buffer_space(&f->channel.input) && !f->channel.eof)
+        if (wna_buffer_available(&f->channel.input) && !f->channel.eof)
             FD_SET(f->fd, rd);
         if (f->channel.output.size)
             FD_SET(f->fd, wr);

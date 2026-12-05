@@ -150,6 +150,8 @@ static WendyComResult command(struct wire *wire, int id, uint8_t channel, pb_siz
     message.which_msg = WendyComMessage_command_tag;
     message.msg.command.request_id = 55;
     message.msg.command.which_params = tag;
+    /* The selected oneof may contain nanopb callbacks. */
+    memset(&message.msg.command.params, 0, sizeof message.msg.command.params);
     WendyComMessage response = exchange(wire, id, channel, &message);
     assert(response.which_msg == WendyComMessage_response_tag);
     assert(response.msg.response.request_id == 55);

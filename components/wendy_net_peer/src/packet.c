@@ -17,7 +17,10 @@ int wn_assemble(struct wn_assembler *s, const uint8_t *p, size_t n, int64_t now)
         count != (size_t)(total - offset < 1091 ? total - offset : 1091))
         return -1;
     if (!s->parts || now >= s->deadline_us || s->id != id) {
-        memset(s, 0, sizeof *s);
+        /* Each accepted fragment covers its entire fixed range. Deliver only
+         * after all bytes of this packet have replaced the previous one. */
+        s->received = 0;
+        s->parts = 0;
         s->id = id;
         s->total = total;
         s->deadline_us = now + INT64_C(2000000);

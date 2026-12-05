@@ -1,6 +1,11 @@
 #include "wendy_net_actor.h"
 #include <string.h>
 #include <assert.h>
+size_t wna_buffer_available(const struct wna_buffer *b)
+{
+    size_t capacity = b->storage ? b->capacity : sizeof b->bytes;
+    return capacity - b->size;
+}
 size_t wna_buffer_space(struct wna_buffer *b)
 {
     if (b->offset && b->size) {
@@ -10,8 +15,20 @@ size_t wna_buffer_space(struct wna_buffer *b)
     }
     if (!b->size)
         b->offset = 0;
-    size_t capacity = b->storage ? b->capacity : sizeof b->bytes;
-    return capacity - b->size;
+    return wna_buffer_available(b);
+}
+ssize_t wna_buffer_append(struct wna_buffer *b, const void *bytes, size_t count)
+{
+    size_t room = wna_buffer_available(b);
+    if (!room)
+        return -3;
+    if (count > room)
+        count = room;
+    if (count > room - b->offset)
+        wna_buffer_space(b);
+    memcpy(wna_buffer_data(b) + b->offset + b->size, bytes, count);
+    b->size += count;
+    return (ssize_t)count;
 }
 void wna_buffer_consume(struct wna_buffer *b, size_t n)
 {
@@ -39,14 +56,7 @@ ssize_t wna_write(void *context, const void *bytes, size_t count)
     struct wna_channel *c = context;
     if (c->failed || c->eof)
         return -1;
-    size_t room = wna_buffer_space(&c->output);
-    if (!room)
-        return -3;
-    if (count > room)
-        count = room;
-    memcpy(wna_buffer_data(&c->output) + c->output.size, bytes, count);
-    c->output.size += count;
-    return (ssize_t)count;
+    return wna_buffer_append(&c->output, bytes, count);
 }
 enum wna_effect wna_next(struct wna_session *s, uint64_t now, bool input, bool output_space)
 {

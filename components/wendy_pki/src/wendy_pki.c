@@ -2031,7 +2031,7 @@ time_t wendy_pki_mesh_identity_time(const struct wendy_pki_mesh_identity *identi
 bool wendy_pki_mesh_identity_current(const struct wendy_pki_mesh_identity *identity,
                                      int64_t now_us)
 {
-    if (!identity || !wendy_conf_is_current() || wendy_pki_reset_in_progress() ||
+    if (!identity || wendy_pki_reset_in_progress() ||
         !wendy_conf_snapshot_current(identity->config_generation))
         return false;
     time_t now = wendy_pki_mesh_identity_time(identity, now_us);

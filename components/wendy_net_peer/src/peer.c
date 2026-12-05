@@ -1669,14 +1669,21 @@ static int setup_hello(struct peer_state *link)
             return -1;
     }
     struct wnc_io io = {.context = link, .read = carrier_read, .write = carrier_write};
-    if (wnc_init(&link->carrier, &io, link->control, PEER_CONTROL_BYTES, 8192, 65536) ||
+    size_t queue_limit = 8192;
+#if CONFIG_IDF_TARGET_ESP32S3
+    /* Forwarded IP bursts share the carrier with routing and control frames.
+     * Frames are charged on demand under the mesh budget. */
+    if (link->tls_channel->output.storage)
+        queue_limit = 32 * 1024;
+#endif
+    if (wnc_init(&link->carrier, &io, link->control, PEER_CONTROL_BYTES, queue_limit, 65536) ||
         wnc_fair_scheduler(&link->carrier, CONFIG_WENDY_NET_ROUTING_QUEUE_FRAMES) ||
         (link->operator_peer && wnc_operator_router(&link->carrier)))
         return -1;
     link->carrier.stall_timeout_us = INT64_C(30000000);
     link->carrier.frame_timeout_us = INT64_C(90000000);
     link->carrier.priority_reserve = 2048;
-    if (link->candidate.medium == WN_ESPNOW && link->tls_channel->input.storage) {
+    if (link->tls_channel->input.storage) {
         link->carrier.batch_ip = true;
         wendy_pki_retain_input_record(link->connection, WNC_IP_BATCH_BYTES + 256);
     }
@@ -1725,7 +1732,7 @@ static int advance_setup(struct peer_state *link, int64_t now)
     }
     enum wna_effect effect = wna_next(&link->tls_state, (uint64_t)now,
                                       link->tls_channel->input.size || link->tls_channel->eof,
-                                      wna_buffer_space(&link->tls_channel->output) != 0);
+                                      wna_buffer_available(&link->tls_channel->output) != 0);
     if (effect == WNA_CLOSE)
         return -1;
     if (effect == WNA_CRYPTO_PREPARE && !wnad_handshake_claim(link))
@@ -1745,15 +1752,20 @@ static int advance_setup(struct peer_state *link, int64_t now)
 }
 static struct wna_channel *allocate_carrier_channel(const struct wn_candidate *candidate)
 {
-    enum { ESPNOW_IO_BYTES = 6 * 1024 };
-    if (candidate->medium == WN_ESPNOW &&
+    enum { BUFFERED_IO_BYTES = 6 * 1024 };
+    bool use_external_buffers = candidate->medium == WN_ESPNOW;
+#if CONFIG_IDF_TARGET_ESP32S3
+    /* Let S3 Wi-Fi transit carry complete TLS records through the BIO. */
+    use_external_buffers |= candidate->medium == WN_LAN;
+#endif
+    if (use_external_buffers &&
         wendy_net_memory_scope_current().placement == WENDY_NET_MEMORY_EXTERNAL) {
-        struct wna_channel *channel = wendy_net_calloc(1, sizeof *channel + 2 * ESPNOW_IO_BYTES);
+        struct wna_channel *channel = wendy_net_calloc(1, sizeof *channel + 2 * BUFFERED_IO_BYTES);
         if (channel) {
             uint8_t *storage = (uint8_t *)(channel + 1);
             channel->input.storage = storage;
-            channel->output.storage = storage + ESPNOW_IO_BYTES;
-            channel->input.capacity = channel->output.capacity = ESPNOW_IO_BYTES;
+            channel->output.storage = storage + BUFFERED_IO_BYTES;
+            channel->input.capacity = channel->output.capacity = BUFFERED_IO_BYTES;
             return channel;
         }
     }
@@ -2875,6 +2887,9 @@ static void router_run(struct peer_state *root)
                     maximum = root->listener;
             }
             int64_t deadline = esp_timer_get_time() + INT64_C(1000000);
+            int64_t radio_deadline = wn_espnow_tx_deadline();
+            if (radio_deadline < deadline)
+                deadline = radio_deadline;
             int64_t announcement_deadline = wnrs_node_deadline(root->router_node);
             if (announcement_deadline < deadline)
                 deadline = announcement_deadline;
@@ -2898,7 +2913,7 @@ static void router_run(struct peer_state *root)
                     continue;
                 int fd = link->setup_fd;
                 if (fd >= 0 && link->tls_channel) {
-                    if (wna_buffer_space(&link->tls_channel->input))
+                    if (wna_buffer_available(&link->tls_channel->input))
                         FD_SET(fd, &rd);
                     if (link->setup_connecting || link->tls_channel->output.size)
                         FD_SET(fd, &wr);

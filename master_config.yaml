@@ -760,6 +760,16 @@ rules:
   # board rule above sets them.
   - if: board == "seeed_xiao" && app_type == "native"
     sdkconfig: |
+      CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+      CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+      CONFIG_SPIRAM_FETCH_INSTRUCTIONS=y
+      # Match the native XIAO PSRAM receive window and socket mailbox.
+      CONFIG_LWIP_TCP_WND_DEFAULT=32768
+      CONFIG_LWIP_TCP_RECVMBOX_SIZE=32
+      CONFIG_WENDY_NET_TCP_RELAY_BUFFER_SIZE=4096
+      # Keep a management session available while a paired device uses SensorLink.
+      CONFIG_WENDY_NET_APP_MAX_FLOWS=2
+
       # Wi-Fi buffers: keep internal memory for sensor DMA.
       CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM=4
       CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=4
@@ -853,6 +863,8 @@ rules:
       # native apps.
 
       CONFIG_WENDY_P4_BOARD_NAME="dfr1172_firebeetle_native"
+      # Load native firmware instructions and read-only data into the onboard PSRAM.
+      CONFIG_SPIRAM_XIP_FROM_PSRAM=y
 
   # boards/dfr1172_firebeetle_camera.defaults, without its OV5647 lines: the
   # camera module on the DFR1172 MIPI-CSI connector, over SensorLink. Camera
