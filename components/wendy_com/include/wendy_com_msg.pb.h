@@ -523,6 +523,13 @@ typedef struct _WendyComResponse {
         WendyComBluetoothPowerStatus bluetooth_power;
         WendyComBuildInfo build_info;
         WendyComHostedCompanionInfo hosted_companion;
+        /* Answer to a ping command, from a device that can say when the ping
+     arrived and when its answer left: rx_us and tx_us, on the clock its
+     SensorData.ts_us is on. ts_us is not used here; request_id pairs the
+     answer with its command. The host brackets the travel time with its
+     own send and receive times, as wendylite.v1.Ping describes. A device
+     that answers a ping without this is an older one. */
+        wendylite_v1_Ping ping;
     } data;
 } WendyComResponse;
 
@@ -1011,6 +1018,7 @@ extern "C" {
 #define WendyComResponse_bluetooth_power_tag     10
 #define WendyComResponse_build_info_tag          11
 #define WendyComResponse_hosted_companion_tag    12
+#define WendyComResponse_ping_tag                13
 #define WendyComEvent_event_id_tag               1
 #define WendyComEvent_console_begin_tag          2
 #define WendyComEvent_console_data_tag           3
@@ -1462,7 +1470,8 @@ X(a, STATIC,   ONEOF,    MESSAGE,  (data,net_status,data.net_status),   8) \
 X(a, STATIC,   ONEOF,    MESSAGE,  (data,net_topology,data.net_topology),   9) \
 X(a, STATIC,   ONEOF,    MESSAGE,  (data,bluetooth_power,data.bluetooth_power),  10) \
 X(a, STATIC,   ONEOF,    MESSAGE,  (data,build_info,data.build_info),  11) \
-X(a, STATIC,   ONEOF,    MESSAGE,  (data,hosted_companion,data.hosted_companion),  12)
+X(a, STATIC,   ONEOF,    MESSAGE,  (data,hosted_companion,data.hosted_companion),  12) \
+X(a, STATIC,   ONEOF,    MESSAGE,  (data,ping,data.ping),  13)
 #define WendyComResponse_CALLBACK NULL
 #define WendyComResponse_DEFAULT NULL
 #define WendyComResponse_data_device_identity_MSGTYPE WendyComDeviceIdentity
@@ -1475,6 +1484,7 @@ X(a, STATIC,   ONEOF,    MESSAGE,  (data,hosted_companion,data.hosted_companion)
 #define WendyComResponse_data_bluetooth_power_MSGTYPE WendyComBluetoothPowerStatus
 #define WendyComResponse_data_build_info_MSGTYPE WendyComBuildInfo
 #define WendyComResponse_data_hosted_companion_MSGTYPE WendyComHostedCompanionInfo
+#define WendyComResponse_data_ping_MSGTYPE wendylite_v1_Ping
 
 #define WendyComEvent_FIELDLIST(X, a) \
 X(a, STATIC,   SINGULAR, UINT32,   event_id,          1) \

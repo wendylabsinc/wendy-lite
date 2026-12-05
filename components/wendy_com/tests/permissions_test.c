@@ -22,7 +22,8 @@ static int sensor_client;
 static enum wcom_sensor_link_result subscription_result = WCOM_SENSOR_LINK_OK;
 static bool resetting;
 
-int64_t esp_timer_get_time(void) { return 1000; }
+static int64_t now_us = 1000, tick_us;
+int64_t esp_timer_get_time(void) { return now_us += tick_us; }
 
 int wendy_com_uart_get_fd(wendy_com_uart_t *uart) { return uart->fd; }
 int64_t wendy_com_uart_auto_close_delay(wendy_com_uart_t *uart) { return -1; }
@@ -156,6 +157,32 @@ static WendyComResult command(struct wire *wire, int id, uint8_t channel, pb_siz
     return response.msg.response.result;
 }
 
+/* esp_timer_get_time() is the clock the producers stamp SensorData.ts_us with. */
+static void check_ping_reply(struct wire *wire, int id, uint8_t channel)
+{
+    WendyComMessage ping = WendyComMessage_init_zero;
+    ping.which_msg = WendyComMessage_command_tag;
+    ping.msg.command.request_id = 91;
+    ping.msg.command.which_params = WendyComCommand_ping_tag;
+    const int64_t arrival = 5000000;
+    now_us = arrival;
+    tick_us = 3;
+    WendyComMessage reply = exchange(wire, id, channel, &ping);
+    int64_t written = now_us;
+    now_us = 1000;
+    tick_us = 0;
+    const WendyComResponse *response = &reply.msg.response;
+    assert(reply.which_msg == WendyComMessage_response_tag && response->request_id == 91);
+    assert(response->result == WendyComResult_WENDY_COM_RESULT_OK);
+    assert(response->which_data == WendyComResponse_ping_tag);
+    const wendylite_v1_Ping *times = &response->data.ping;
+    /* The command carries no ts_us; request_id pairs the answer with it. */
+    assert(times->ts_us == 0 && times->has_rx_us && times->has_tx_us);
+    assert(times->rx_us == (uint64_t)arrival + 3);
+    assert(times->rx_us < times->tx_us && times->tx_us <= (uint64_t)written);
+    assert((times->tx_us - times->rx_us) % 3 == 0);
+}
+
 static void channel_state(struct wire *wire, int id, uint8_t channel, bool open)
 {
     WendyComMessage message = WendyComMessage_init_zero;
@@ -183,7 +210,8 @@ static void check_device_commands(struct wire *wire, int id, uint8_t channel)
 {
     unsigned initial_management = management_calls, initial_sensors = sensor_calls;
     for (pb_size_t tag = WendyComCommand_ping_tag; tag <= WendyComCommand_enrollment_reset_tag; tag++) {
-        bool allowed = tag == WendyComCommand_sensor_link_get_manifest_tag ||
+        bool allowed = tag == WendyComCommand_ping_tag ||
+                       tag == WendyComCommand_sensor_link_get_manifest_tag ||
                        tag == WendyComCommand_sensor_link_subscribe_tag ||
                        tag == WendyComCommand_sensor_link_unsubscribe_tag;
         assert(command(wire, id, channel, tag) == (allowed ? WendyComResult_WENDY_COM_RESULT_OK
@@ -272,6 +300,7 @@ int main(void)
     check_device_commands(&wire, device, 0);
     channel_state(&wire, device, 7, true);
     check_device_commands(&wire, device, 7);
+    check_ping_reply(&wire, device, 7);
     int old_client = sensor_client;
     assert(wcom_get_link_id(old_client) == device && wcom_get_channel(old_client) == 7);
     channel_state(&wire, device, 7, false);
@@ -294,6 +323,7 @@ int main(void)
     unsigned initial_management = management_calls;
     assert(command(&wire, full, 0, WendyComCommand_app_start_tag) == WendyComResult_WENDY_COM_RESULT_OK);
     assert(management_calls == initial_management + 1);
+    check_ping_reply(&wire, full, 0);
     console_input(&wire, full, 0);
     assert(stdin_calls == 1);
     resetting = true;
