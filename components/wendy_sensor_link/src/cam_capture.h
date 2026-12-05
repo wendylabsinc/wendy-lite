@@ -3,6 +3,7 @@
 /* Owns the board's camera driver for SensorLink streaming. */
 
 #include <stddef.h>
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "esp_err.h"
@@ -36,6 +37,19 @@ extern "C" {
 /* Initializes the board's camera driver and JPEG output. Returns ESP_OK if
  * the driver is already up, so every consumer module can call it. */
 esp_err_t cam_capture_init(void);
+
+/* Dimensions of the primary stream, selected at initialization. */
+#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
+void cam_capture_primary_dimensions(uint32_t *width, uint32_t *height);
+/* Call after the preceding stream has returned all JPEG buffers. */
+esp_err_t cam_capture_select_mode(bool vga);
+#else
+static inline void cam_capture_primary_dimensions(uint32_t *width, uint32_t *height)
+{
+    *width = CAM_FRAME_WIDTH;
+    *height = CAM_FRAME_HEIGHT;
+}
+#endif
 
 /* Releases the driver after startup fails. Only call before streaming. */
 void cam_capture_deinit(void);

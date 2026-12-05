@@ -293,6 +293,11 @@ rules:
       CONFIG_FREERTOS_THREAD_LOCAL_STORAGE_POINTERS=2
       CONFIG_FREERTOS_TLSP_DELETION_CALLBACKS=y
 
+  # Allow cloud, SensorLink and mesh sockets to coexist on PSRAM devices.
+  - if: psram_size > 0
+    sdkconfig: |
+      CONFIG_LWIP_MAX_SOCKETS=24
+
   # chip settings (copies of sdkconfig.defaults.<chip>, which the old
   # boards/*.cfg builds still use: change both). The flash_size and app_type
   # rules below set the flash size and the WASM app support. The partition
@@ -669,7 +674,6 @@ rules:
       CONFIG_WENDY_NET_APP_MAX_FLOWS=2
       CONFIG_WENDY_SERVER_TASK_STACK_SIZE=16384
       CONFIG_WENDY_CLOUD_TASK_STACK_SIZE=16384
-      CONFIG_LWIP_MAX_SOCKETS=24
       # Keep enough TCP data in flight to cover the radio/companion round trip.
       CONFIG_LWIP_TCP_SND_BUF_DEFAULT=16384
       CONFIG_LWIP_TCP_WND_DEFAULT=16384

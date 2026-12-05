@@ -8,7 +8,7 @@
 
 static const char *TAG = "cam_capture";
 
-// OV2640 on the XIAO ESP32S3 Sense expansion board (DVP interface).
+// Camera on the XIAO ESP32S3 Sense expansion board (DVP interface).
 #define CAM_PIN_PWDN  -1
 #define CAM_PIN_RESET -1
 #define CAM_PIN_XCLK  10
@@ -55,7 +55,8 @@ static const camera_config_t s_config = {
     .ledc_channel = LEDC_CHANNEL_0,
 
     .pixel_format = PIXFORMAT_JPEG,
-    .frame_size = FRAMESIZE_VGA,
+    // esp_camera_init clamps this to the detected sensor's supported maximum.
+    .frame_size = FRAMESIZE_5MP,
     .jpeg_quality = 24,
     .fb_count = CAM_CAPTURE_MAX_INFLIGHT,
     .fb_location = CAMERA_FB_IN_PSRAM,
@@ -68,11 +69,39 @@ static const camera_config_t s_config = {
 static camera_fb_t *s_inflight[CAM_CAPTURE_MAX_INFLIGHT];
 
 static SemaphoreHandle_t s_mutex;
-static bool s_initialized;
+static framesize_t s_primary_size = FRAMESIZE_INVALID;
+static framesize_t s_active_size = FRAMESIZE_INVALID;
+
+static esp_err_t configure_camera(framesize_t requested)
+{
+    camera_config_t config = s_config;
+    if (requested != FRAMESIZE_INVALID) {
+        config.frame_size = requested;
+    }
+    s_active_size = FRAMESIZE_INVALID;
+    esp_err_t err = esp_camera_reconfigure(&config);
+    if (err != ESP_OK) {
+        return err;
+    }
+    sensor_t *sensor = esp_camera_sensor_get();
+    if (!sensor || (unsigned)sensor->status.framesize >= FRAMESIZE_INVALID ||
+        (requested != FRAMESIZE_INVALID && sensor->status.framesize != requested)) {
+        esp_camera_deinit();
+        return ESP_ERR_INVALID_STATE;
+    }
+    // Preserve the board's image orientation after a sensor reset.
+    if (sensor->set_hmirror) {
+        sensor->set_hmirror(sensor, 1);
+    }
+    s_active_size = sensor->status.framesize;
+    ESP_LOGI(TAG, "camera ready: %ux%u", (unsigned)resolution[s_active_size].width,
+             (unsigned)resolution[s_active_size].height);
+    return ESP_OK;
+}
 
 esp_err_t cam_capture_init(void)
 {
-    if (s_initialized) {
+    if (s_primary_size != FRAMESIZE_INVALID) {
         return ESP_OK;
     }
 
@@ -83,32 +112,66 @@ esp_err_t cam_capture_init(void)
         }
     }
 
-    esp_err_t err = esp_camera_init(&s_config);
+    esp_err_t err = configure_camera(FRAMESIZE_INVALID);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "esp_camera_init failed: %s", esp_err_to_name(err));
+        ESP_LOGW(TAG, "maximum resolution unavailable: %s; trying VGA", esp_err_to_name(err));
+        err = configure_camera(FRAMESIZE_VGA);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "camera initialization failed: %s", esp_err_to_name(err));
         vSemaphoreDelete(s_mutex);
         s_mutex = NULL;
         return err;
     }
 
-    // The OV2640 on this board delivers a horizontally mirrored image, which
-    // QR decoding cannot tolerate (and face coordinates would be flipped).
-    sensor_t *sensor = esp_camera_sensor_get();
-    if (sensor && sensor->set_hmirror) {
-        sensor->set_hmirror(sensor, 1);
+    s_primary_size = s_active_size;
+    return ESP_OK;
+}
+
+void cam_capture_primary_dimensions(uint32_t *width, uint32_t *height)
+{
+    const resolution_info_t selected = s_primary_size == FRAMESIZE_INVALID ?
+                                       (resolution_info_t){0} : resolution[s_primary_size];
+    *width = selected.width;
+    *height = selected.height;
+}
+
+esp_err_t cam_capture_select_mode(bool vga)
+{
+    if (s_primary_size == FRAMESIZE_INVALID) {
+        return ESP_ERR_INVALID_STATE;
     }
 
-    s_initialized = true;
-    ESP_LOGI(TAG, "camera ready");
-    return ESP_OK;
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    framesize_t requested = vga ? FRAMESIZE_VGA : s_primary_size;
+    esp_err_t err = ESP_OK;
+    if (s_active_size != requested) {
+        for (size_t i = 0; i < CAM_CAPTURE_MAX_INFLIGHT; ++i) {
+            if (s_inflight[i]) {
+                xSemaphoreGive(s_mutex);
+                return ESP_ERR_INVALID_STATE;
+            }
+        }
+        framesize_t previous = s_active_size;
+        err = configure_camera(requested);
+        if (err != ESP_OK && previous != FRAMESIZE_INVALID) {
+            esp_err_t restored = configure_camera(previous);
+            if (restored != ESP_OK) {
+                ESP_LOGW(TAG, "failed to restore the previous camera mode: %s", esp_err_to_name(restored));
+            }
+        }
+    }
+    xSemaphoreGive(s_mutex);
+    return err;
 }
 
 void cam_capture_deinit(void)
 {
-    if (s_initialized) {
+    if (s_active_size != FRAMESIZE_INVALID) {
         esp_camera_deinit();
-        s_initialized = false;
     }
+    s_active_size = FRAMESIZE_INVALID;
+    s_primary_size = FRAMESIZE_INVALID;
     if (s_mutex) {
         vSemaphoreDelete(s_mutex);
         s_mutex = NULL;
@@ -120,13 +183,17 @@ esp_err_t cam_capture_retrieve_jpeg_frame(const uint8_t **jpeg, size_t *jpeg_len
     if (!jpeg || !jpeg_len || !width || !height) {
         return ESP_ERR_INVALID_ARG;
     }
-    if (!s_initialized) {
+    if (!s_mutex) {
         return ESP_ERR_INVALID_STATE;
     }
 
     xSemaphoreTake(s_mutex, portMAX_DELAY);
 
     esp_err_t err = ESP_FAIL;
+    if (s_active_size == FRAMESIZE_INVALID) {
+        err = ESP_ERR_INVALID_STATE;
+        goto done;
+    }
 
     // Claim the slot before grabbing a frame: a frame we cannot track is a
     // frame we could never hand back to the driver.
