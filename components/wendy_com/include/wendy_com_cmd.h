@@ -33,7 +33,9 @@ void wcom_cmd_console_stdin_data(int client_id, const uint8_t *data, size_t size
 
 WendyComResult wcom_cmd_sensor_link_get_manifest(wendy_lite_sensorlink_SensorManifest *out);
 bool wcom_cmd_sensor_link_available(void);
-WendyComResult wcom_cmd_sensor_link_subscribe(int client_id, const uint32_t *channel_ids, size_t count);
+WendyComResult wcom_cmd_sensor_link_result(enum wcom_sensor_link_result result);
+enum wcom_sensor_link_result wcom_cmd_sensor_link_subscribe(
+    int client_id, const uint32_t *channel_ids, size_t count, wcom_sensor_link_subscribe_done_t done);
 WendyComResult wcom_cmd_sensor_link_unsubscribe(int client_id, const uint32_t *channel_ids, size_t count);
 
 void wcom_cmd_client_disconnected(int client_id);
