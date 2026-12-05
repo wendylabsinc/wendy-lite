@@ -19,16 +19,22 @@ from that task, not the background capture and encoding time. Dropped waiting
 images are not transport submissions. Delivered FPS, end-to-end latency, and
 memory headroom still need measurement on the board.
 
-All three boards expose camera channel 0/input 0 and microphone channel 1/input 1.
-Each channel has its own sender and retains at most one frame until its
+Boards with a microphone expose camera channel 0/input 0 and microphone channel 1/input 1.
+Each input has its own sender and retains at most one frame until its
 transport completion callback, so the two stream concurrently and can have
-different subscribing clients. A second subscriber for an occupied channel
+different subscribing clients. A second subscriber for an occupied input
 receives `BUSY`; a two-channel request reserves both channels only when both
 are available.
 
-`CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3` targets the XIAO ESP32S3 Sense: 800x600
-MJPEG and 16 kHz mono PCM. An audio frame carries a 20 ms block plus up to
-140 ms that queued while the previous frame was sent, which is as much as the
+`CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3` targets the XIAO ESP32S3 Sense. Channel 0
+offers the sensor's maximum MJPEG resolution as `camera`, with a VGA fallback
+if initialization at maximum fails. When channel 0 offers a higher resolution,
+channel 2 offers 640×480 MJPEG as `camera-vga` on the same input. Subscribe to
+one mode at a time. Unsubscribe first to switch modes, and retry if the camera
+is still busy finishing the previous stream. The subscription reports a failure
+if the camera cannot start the requested mode. The microphone supplies 16 kHz
+mono PCM. An audio frame carries a 20 ms
+block plus up to 140 ms that queued while the previous frame was sent, as much as the
 PDM driver queues. Audio thus keeps pace while camera chunks slow the link and
 loses samples only when one send stalls for longer than that.
 
@@ -62,7 +68,17 @@ Audio timestamps use read-completion time minus the 20 ms block duration.
 When transmission falls behind, the I2S DMA queue can hold older samples, so
 these timestamps do not provide precise capture timing or audio/video
 synchronization. That requires capture timestamps and a buffer queue that
-preserves them through transmission.
+preserves them through transmission. This also makes the timestamp
+uncertainty (`SensorData.ts_uncertainty_us`) hard to establish, so camera and
+microphone frames report it as unknown.
+
+A source that reads its sensor between two readings of the clock can report
+one with `wendy_sensor_sample_time()` and `wendy_sensor_stream_push_timed()`,
+as the chip temperature fixture in
+`components/wendy_core/src/wendy_core_sensor_probe.c` does. This does not work
+for audio, where the timestamp must be the one of the first sample in the
+buffer, or for video, where it must be the start of the exposure (rolling or
+global shutter).
 
 Dependencies are pinned to `esp_video` 2.6.0 and `esp_codec_dev` 2.0.0-beta4.
 The latter provides the ES8389 channel mapping and TDM APIs used here. The

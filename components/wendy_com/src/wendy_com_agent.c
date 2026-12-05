@@ -43,6 +43,8 @@ struct _agent_link {
     bool handshake_done;
     uint32_t net_reply_token;
     uint32_t bluetooth_power_reply_token;
+    int pending_sensor_client;
+    uint32_t pending_sensor_request;
     uint32_t rx_channel; // channel of the inbound message currently being handled
     struct wcom_agent_msg_header header;
     struct wcom_rx_chunk rx_chunk;
@@ -258,6 +260,20 @@ static void _send_message(struct _agent_link *link, const WendyComMessage *out)
     }
 
     _start_sending_msg(link, buf, out_stream.bytes_written, 0);
+}
+
+static void _sensor_subscribe_done(int client_id, enum wcom_sensor_link_result result)
+{
+    struct _agent_link *link = _get_client_ref(client_id).link;
+    if (!link || link->pending_sensor_client != client_id)
+        return;
+
+    link->pending_sensor_client = 0;
+    WendyComMessage out = WendyComMessage_init_zero;
+    out.which_msg = WendyComMessage_response_tag;
+    out.msg.response.request_id = link->pending_sensor_request;
+    out.msg.response.result = wcom_cmd_sensor_link_result(result);
+    _send_message(link, &out);
 }
 
 static void _process_handshake(struct _agent_link *link, const WendyComHandshake *hs)
@@ -579,11 +595,20 @@ static void _process_command(struct _agent_link *link, const WendyComCommand *cm
         resp->which_data = WendyComResponse_sensor_link_manifest_tag;
         resp->result = wcom_cmd_sensor_link_get_manifest(&resp->data.sensor_link_manifest);
         break;
-    case WendyComCommand_sensor_link_subscribe_tag:
-        resp->result = wcom_cmd_sensor_link_subscribe(client_id,
+    case WendyComCommand_sensor_link_subscribe_tag: {
+        enum wcom_sensor_link_result result = wcom_cmd_sensor_link_subscribe(client_id,
             cmd->params.sensor_link_subscribe.channel_id,
-            cmd->params.sensor_link_subscribe.channel_id_count);
+            cmd->params.sensor_link_subscribe.channel_id_count, _sensor_subscribe_done);
+        if (result == WCOM_SENSOR_LINK_PENDING) {
+            // RX for this link resumes when the deferred reply is sent.
+            // Other links and queued sensor frames can keep progressing.
+            link->pending_sensor_client = client_id;
+            link->pending_sensor_request = cmd->request_id;
+            return;
+        }
+        resp->result = wcom_cmd_sensor_link_result(result);
         break;
+    }
     case WendyComCommand_sensor_link_unsubscribe_tag:
         resp->result = wcom_cmd_sensor_link_unsubscribe(client_id,
             cmd->params.sensor_link_unsubscribe.channel_id,
@@ -876,6 +901,7 @@ static void _on_link_state_changed(
                 ch->discard_remaining = 0;
                 ch->net_reply_token = 0;
                 ch->bluetooth_power_reply_token = 0;
+                ch->pending_sensor_client = 0;
                 ch->rx_channel = 0;
                 for (int i = 0; i < _CHANNELS_PER_LINK_COUNT; i++) {
                     ch->channels[i].client_id = 0;
@@ -902,6 +928,7 @@ static void _on_link_state_changed(
                 link->bluetooth_power_reply_token = 0;
                 if (token)
                     wcom_cmd_bluetooth_power_reply_complete(token);
+                link->pending_sensor_client = 0;
                 for (int j = 0; j < _CHANNELS_PER_LINK_COUNT; j++) {
                     if (link->channels[j].client_id != 0) {
                         wcom_cmd_client_disconnected(link->channels[j].client_id);

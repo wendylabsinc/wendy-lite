@@ -195,6 +195,16 @@ static enum wcom_sensor_link_result subscribe(int id, const uint32_t *channels, 
     sensor_client = id;
     return subscription_result;
 }
+static wcom_sensor_link_subscribe_done_t deferred_subscription;
+static enum wcom_sensor_link_result subscribe_deferred(
+    int id, const uint32_t *channels, size_t count, wcom_sensor_link_subscribe_done_t done)
+{
+    assert(count == 1 && channels[0] == 7);
+    sensor_client = id;
+    deferred_subscription = done;
+    return WCOM_SENSOR_LINK_PENDING;
+}
+
 static void disconnected(int id)
 {
     disconnected_calls++;
@@ -266,6 +276,22 @@ static void connected(struct wcom_state_change_handler *handler, int id, enum wc
     }
 }
 
+static WendyComMessage read_response(const struct wire *wire, uint8_t channel)
+{
+    WendyComMessage response = WendyComMessage_init_zero;
+    if (wire->output_size) {
+        struct wcom_agent_msg_header header;
+        assert(wire->output_size >= sizeof header);
+        memcpy(&header, wire->output, sizeof header);
+        assert(header.channel == channel &&
+               ntohs(header.body_size) == wire->output_size - sizeof header);
+        pb_istream_t input =
+            pb_istream_from_buffer(wire->output + sizeof header, wire->output_size - sizeof header);
+        assert(pb_decode(&input, WendyComMessage_fields, &response));
+    }
+    return response;
+}
+
 static WendyComMessage exchange_body(struct wire *wire, int id, uint8_t channel, uint8_t category,
                                      const uint8_t *body, size_t size)
 {
@@ -289,17 +315,7 @@ static WendyComMessage exchange_body(struct wire *wire, int id, uint8_t channel,
     if (!_get_link(id))
         return (WendyComMessage)WendyComMessage_init_zero;
     assert(wire->input_offset == wire->input_size);
-    WendyComMessage response = WendyComMessage_init_zero;
-    if (wire->output_size) {
-        assert(wire->output_size >= sizeof header);
-        memcpy(&header, wire->output, sizeof header);
-        assert(header.channel == channel &&
-               ntohs(header.body_size) == wire->output_size - sizeof header);
-        pb_istream_t input =
-            pb_istream_from_buffer(wire->output + sizeof header, wire->output_size - sizeof header);
-        assert(pb_decode(&input, WendyComMessage_fields, &response));
-    }
-    return response;
+    return read_response(wire, channel);
 }
 
 static WendyComMessage exchange(struct wire *wire, int id, uint8_t channel,
@@ -524,6 +540,61 @@ static void test_sensor_message_limits(void)
     assert(wcom_link_sensor_message_limit(id) == 0);
     wcom_remove_link(id);
     assert(wcom_link_sensor_message_limit(-1) == 0);
+}
+
+static void test_deferred_subscription(void)
+{
+    static const struct wcom_sensor_link_delegate sensors = {
+        .on_sensor_link_subscribe_async = subscribe_deferred,
+        .on_sensor_link_disconnected = disconnected,
+    };
+    wcom_cmd_set_sensor_link_delegate(&sensors);
+    struct wire full = {0}, sensor = {0};
+    int full_id = open_routed(&full, WCOM_LINK_PERMISSION_FULL, false);
+    int sensor_id = open_routed(&sensor, WCOM_LINK_PERMISSION_SENSOR_ONLY, false);
+    channel_state(&sensor, sensor_id, 7, true);
+    WendyComMessage subscription = WendyComMessage_init_zero;
+    subscription.which_msg = WendyComMessage_command_tag;
+    subscription.msg.command.request_id = 81;
+    subscription.msg.command.which_params = WendyComCommand_sensor_link_subscribe_tag;
+    subscription.msg.command.params.sensor_link_subscribe.channel_id_count = 1;
+    subscription.msg.command.params.sensor_link_subscribe.channel_id[0] = 7;
+
+    assert(exchange(&sensor, sensor_id, 7, &subscription).which_msg == 0);
+    assert(deferred_subscription && !_get_link(sensor_id)->rx_chunk_first);
+    assert(command(&full, full_id, 0, WendyComCommand_ping_tag) ==
+           WendyComResult_WENDY_COM_RESULT_OK);
+    deferred_subscription(sensor_client, WCOM_SENSOR_LINK_FAIL);
+    _link_do_tx(_get_link(sensor_id));
+    WendyComMessage response = read_response(&sensor, 7);
+    assert(response.which_msg == WendyComMessage_response_tag &&
+           response.msg.response.request_id == 81 &&
+           response.msg.response.result == WendyComResult_WENDY_COM_RESULT_UNKNOWN_ERROR);
+    assert(_get_link(sensor_id)->rx_chunk_first);
+
+    subscription.msg.command.request_id = 82;
+    assert(exchange(&sensor, sensor_id, 7, &subscription).which_msg == 0);
+    int disconnected_client = sensor_client;
+    retire(&sensor);
+    struct wire replacement = {0};
+    int replacement_id = open_routed(&replacement, WCOM_LINK_PERMISSION_SENSOR_ONLY, false);
+    channel_state(&replacement, replacement_id, 7, true);
+    subscription.msg.command.request_id = 83;
+    assert(exchange(&replacement, replacement_id, 7, &subscription).which_msg == 0);
+    assert(sensor_client != disconnected_client);
+
+    deferred_subscription(disconnected_client, WCOM_SENSOR_LINK_OK);
+    _link_do_tx(_get_link(replacement_id));
+    assert(!replacement.output_size && !_get_link(replacement_id)->rx_chunk_first);
+    deferred_subscription(sensor_client, WCOM_SENSOR_LINK_OK);
+    _link_do_tx(_get_link(replacement_id));
+    response = read_response(&replacement, 7);
+    assert(response.which_msg == WendyComMessage_response_tag &&
+           response.msg.response.request_id == 83 &&
+           response.msg.response.result == WendyComResult_WENDY_COM_RESULT_OK);
+    channel_state(&replacement, replacement_id, 7, false);
+    retire(&replacement);
+    retire(&full);
 }
 
 int usb_mesh_sim(void (*step)(int), const char *device);
@@ -819,5 +890,6 @@ int main(int argc, char **argv)
            shared_b.input_offset == shared_b.input_size);
     retire(&shared_a);
     retire(&shared_b);
+    test_deferred_subscription();
     return 0;
 }
