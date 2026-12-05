@@ -6,6 +6,7 @@
 #include <arpa/inet.h>
 #include "wendy_com_agent.h"
 #include "wendy_com_link.h"
+#include "wendy_com_usb_mesh.h"
 #include "wendy_com_cmd.h"
 #include "wendy_pki.h"
 #include "wendy_conf.h"
@@ -19,7 +20,7 @@
 //--- literals ---//
 
 #define _PROTOCOL_VERSION_MAJOR 2
-#define _PROTOCOL_VERSION_MINOR 0
+#define _PROTOCOL_VERSION_MINOR 1
 
 #define _CHANNELS_PER_LINK_COUNT 4
 
@@ -210,11 +211,11 @@ static void _done_sending_msg(int link_id, const struct wcom_tx_chunk *chunk, bo
         _start_recv_header(link);
 }
 
-static void _start_sending_msg(struct _agent_link *link, void *body, size_t size)
+static void _start_sending_msg(struct _agent_link *link, void *body, size_t size, uint8_t category)
 {
     link->header.magic = WCOM_AGENT_MSG_MAGIC;
     link->header.version = WCOM_AGENT_MSG_VERSION;
-    link->header.category = 0;
+    link->header.category = category;
     // Replies go out on the channel of the message they answer. The agent
     // handles one message at a time per link, so rx_channel is still the
     // triggering message's channel here.
@@ -258,7 +259,7 @@ static void _send_message(struct _agent_link *link, const WendyComMessage *out)
         return;
     }
 
-    _start_sending_msg(link, buf, out_stream.bytes_written);
+    _start_sending_msg(link, buf, out_stream.bytes_written, 0);
 }
 
 static void _sensor_subscribe_done(int client_id, enum wcom_sensor_link_result result)
@@ -293,6 +294,9 @@ static void _process_handshake(struct _agent_link *link, const WendyComHandshake
     out.msg.handshake.has_version = true;
     out.msg.handshake.version.major = _PROTOCOL_VERSION_MAJOR;
     out.msg.handshake.version.minor = _PROTOCOL_VERSION_MINOR;
+#if CONFIG_WENDY_NET_USB
+    out.msg.handshake.usb_mesh_supported = wcom_link_is_local(link->link_id);
+#endif
     _send_message(link, &out);
 }
 
@@ -776,6 +780,13 @@ static void _done_recv_body(int link_id, const struct wcom_rx_chunk *chunk, bool
     if (link_id != link->link_id)
         return;
 
+#if CONFIG_WENDY_NET_USB
+    if (link->header.category == WCOM_USB_CATEGORY) {
+        size_t size = wcom_usb_exchange(link_id, chunk->data, chunk->size);
+        _start_sending_msg(link, chunk->data, size, WCOM_USB_CATEGORY);
+        return;
+    }
+#endif
     _process_message(link, chunk->data, chunk->size);
 }
 
@@ -814,7 +825,16 @@ static void _discard_body(struct _agent_link *link)
 static void _start_recv_body(struct _agent_link *link)
 {
     size_t body_size = ntohs(link->header.body_size);
-    if (link->header.category != 0) {
+    bool mesh = false;
+#if CONFIG_WENDY_NET_USB
+    mesh = link->header.category == WCOM_USB_CATEGORY && !link->rx_channel &&
+           link->handshake_done && wcom_link_is_local(link->link_id);
+    if (mesh && body_size > WCOM_USB_BODY) {
+        wcom_close(link->link_id);
+        return;
+    }
+#endif
+    if (link->header.category != 0 && !mesh) {
         link->discard_remaining = body_size;
         _discard_body(link);
         return;
@@ -825,7 +845,7 @@ static void _start_recv_body(struct _agent_link *link)
         wcom_close(link->link_id);
         return;
     }
-    link->rx_chunk.data = _get_buffer(link, body_size);
+    link->rx_chunk.data = _get_buffer(link, mesh ? WCOM_USB_BODY : body_size);
     if (!link->rx_chunk.data) {
         wcom_close(link->link_id);
         return;
@@ -900,6 +920,9 @@ static void _on_link_state_changed(
         for (int i = 0; i < WCOM_LINK_COUNT; i++) {
             struct _agent_link *link = &_links[i];
             if (link->link_id == link_id) {
+#if CONFIG_WENDY_NET_USB
+                wcom_usb_disconnect(link_id);
+#endif
                 uint32_t token = link->net_reply_token;
                 link->net_reply_token = 0;
                 if (token)

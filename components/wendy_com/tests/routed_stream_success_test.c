@@ -96,37 +96,8 @@ int64_t esp_timer_get_time(void)
     return 1000;
 }
 
-ssize_t wendy_com_uart_read(wendy_com_uart_t *uart, void *data, size_t size)
-{
-    return -1;
-}
-ssize_t wendy_com_uart_write(wendy_com_uart_t *uart, const void *data, size_t size)
-{
-    return -1;
-}
-int wendy_com_uart_get_fd(wendy_com_uart_t *uart)
-{
-    return uart->fd;
-}
-int64_t wendy_com_uart_auto_close_delay(wendy_com_uart_t *uart)
-{
-    return -1;
-}
-void wcom_stdio_pump_client_disconnected(int id)
-{
-}
 void wcom_sensor_client_disconnected(int id)
 {
-}
-WendyComResult wcom_stdio_pump_attach(int id, uint32_t event, uint32_t duration, bool blocking)
-{
-    management_calls++;
-    return WendyComResult_WENDY_COM_RESULT_OK;
-}
-WendyComResult wcom_stdio_pump_detach(int id, uint32_t event)
-{
-    management_calls++;
-    return WendyComResult_WENDY_COM_RESULT_OK;
 }
 size_t wendy_stdio_put_stdin_data(const void *data, size_t size)
 {
@@ -362,7 +333,11 @@ static void handshake(struct wire *wire, int id)
     message.which_msg = WendyComMessage_handshake_tag;
     message.msg.handshake.has_version = true;
     message.msg.handshake.version.major = 2;
-    assert(exchange(wire, id, 0, &message).which_msg == WendyComMessage_handshake_tag);
+    WendyComMessage reply = exchange(wire, id, 0, &message);
+    assert(reply.which_msg == WendyComMessage_handshake_tag);
+    assert(reply.msg.handshake.has_version && reply.msg.handshake.version.major == 2 &&
+           reply.msg.handshake.version.minor == 1);
+    assert(!reply.msg.handshake.usb_mesh_supported);
 }
 
 static WendyComResult command(struct wire *wire, int id, uint8_t channel, pb_size_t tag)
@@ -622,8 +597,28 @@ static void test_deferred_subscription(void)
     retire(&full);
 }
 
-int main(void)
+int usb_mesh_sim(void (*step)(int), const char *device);
+
+static void usb_step(int id)
 {
+    _link_do_rx(_get_link(id));
+    /* Only the deferred stdio pump posts an operation in this fixture. */
+    struct wcom_operation *op = atomic_exchange(&_op_queue_head, NULL);
+    if (op) {
+        assert(!op->next);
+        op->func(op);
+    }
+    if (_get_link(id))
+        _link_do_tx(_get_link(id));
+}
+
+int main(int argc, char **argv)
+{
+    if ((argc == 2 || argc == 3) && !strcmp(argv[1], "--usb-bridge")) {
+        static struct wcom_state_change_handler agent = {.func = _on_link_state_changed};
+        wcom_add_state_change_handler(&agent);
+        return usb_mesh_sim(usb_step, argc == 3 ? argv[2] : "");
+    }
     test_sensor_message_limits();
     memset(large_name, 'm', sizeof(large_name) - 1);
     memset(large_payload, 'p', sizeof(large_payload) - 1);
@@ -672,6 +667,9 @@ int main(void)
      * callback discriminator or invoke a known command. Every next ping uses
      * the same fragmented stream and proves framing/session continuity. */
     unsigned before_unknown = management_calls;
+    /* Even a full-permission routed connection cannot open the local carrier. */
+    uint8_t usb_open[] = {1, 1};
+    assert(!exchange_body(&full, full_id, 0, 1, usb_open, sizeof usb_open).which_msg);
     static const uint8_t future_message[] = {0x9a, 0x06, 0x03, 'n', 'e', 'w'};
     assert(exchange_body(&full, full_id, 0, 0, future_message, sizeof future_message).which_msg ==
            0);

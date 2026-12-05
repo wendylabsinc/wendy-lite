@@ -36,16 +36,18 @@ foreach(scenario parallel independent_links busy cancel cancel_deferred disconne
     set_tests_properties(sensor_coalesced_${scenario} PROPERTIES TIMEOUT 10)
 endforeach()
 
-add_executable(routed_stream_success_test routed_stream_success_test.c
+add_executable(routed_stream_success_test routed_stream_success_test.c usb_mesh_sim.c ../src/wendy_com_stdio_pump.c ../src/wendy_com_usb_mesh.c ../src/wendy_com_uart.c
     ../../wendy_net_peer/src/topology_record.c
     ../src/wendy_com_msg.pb.c ../src/sensorlink.pb.c
     ../../nanopb/pb_common.c ../../nanopb/pb_encode.c ../../nanopb/pb_decode.c)
 target_include_directories(routed_stream_success_test PRIVATE stubs ../../wendy_pki/tests/stubs
     ../include ../../wendy_pki/include ../../wendy_conf/include ../../wendy_stdio/include ../../nanopb ../../wendy_net_common/include)
-target_compile_definitions(routed_stream_success_test PRIVATE CONFIG_WENDY_COM_TASK_PRIORITY=1
+target_compile_definitions(routed_stream_success_test PRIVATE CONFIG_WENDY_NET_USB=1 CONFIG_WENDY_COM_TASK_PRIORITY=1
     CONFIG_WENDY_COM_TASK_CORE_AFFINITY=0)
 target_compile_options(routed_stream_success_test PRIVATE -UNDEBUG -Wall -Wextra -Werror
     -Wno-unused-parameter -Wno-unused-function)
+target_include_directories(routed_stream_success_test PRIVATE ../../wendy_stdio/tests/stubs)
+target_link_libraries(routed_stream_success_test PRIVATE Threads::Threads)
 add_test(NAME routed_stream_success COMMAND routed_stream_success_test)
 set_tests_properties(routed_stream_success PROPERTIES TIMEOUT 10)
 
@@ -85,3 +87,10 @@ target_compile_definitions(wendy_com_permissions_test PRIVATE CONFIG_WENDY_COM_T
 target_compile_options(wendy_com_permissions_test PRIVATE -UNDEBUG -Wall -Wextra -Werror
     -Wno-unused-parameter -Wno-unused-function -Wno-unused-result)
 add_test(NAME wendy_com_permissions COMMAND wendy_com_permissions_test)
+
+add_executable(usb_mesh_test usb_mesh_test.c ../src/wendy_com_usb_mesh.c)
+target_include_directories(usb_mesh_test PRIVATE ../include ../../wendy_stdio/tests/stubs)
+target_compile_definitions(usb_mesh_test PRIVATE CONFIG_WENDY_NET_USB=1)
+target_compile_options(usb_mesh_test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+target_link_libraries(usb_mesh_test PRIVATE Threads::Threads)
+add_test(NAME usb_mesh COMMAND usb_mesh_test)

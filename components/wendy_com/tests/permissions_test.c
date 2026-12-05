@@ -141,7 +141,11 @@ static void handshake(struct wire *wire, int id)
     message.which_msg = WendyComMessage_handshake_tag;
     message.msg.handshake.has_version = true;
     message.msg.handshake.version.major = 2;
-    assert(exchange(wire, id, 0, &message).which_msg == WendyComMessage_handshake_tag);
+    WendyComMessage reply = exchange(wire, id, 0, &message);
+    assert(reply.which_msg == WendyComMessage_handshake_tag);
+    assert(reply.msg.handshake.has_version && reply.msg.handshake.version.major == 2 &&
+           reply.msg.handshake.version.minor == 1);
+    assert(!reply.msg.handshake.usb_mesh_supported);
 }
 
 static WendyComResult command(struct wire *wire, int id, uint8_t channel, pb_size_t tag)

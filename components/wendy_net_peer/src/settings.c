@@ -178,8 +178,10 @@ static esp_err_t normalize(WendyComNetConfig *c, const WendyComNetConfig *previo
     if ((c->ble && !CONFIG_WENDY_NET_BLE) || c->nan ||
         (c->infrastructure_wifi && !CONFIG_WENDY_WIFI_ENABLED))
         return ESP_ERR_NOT_SUPPORTED;
+#if !CONFIG_WENDY_NET_USB
     if (c->enabled && !c->ble && !c->infrastructure_wifi && !c->espnow)
         return ESP_ERR_INVALID_ARG;
+#endif
     return ESP_OK;
 }
 WendyComNetConfig wn_settings_get(void)
