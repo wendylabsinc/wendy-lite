@@ -10,16 +10,15 @@ Configure both devices through USB using a CLI and firmware with radio-profile
 support. For example, replace `PORT` with the device's serial port:
 
 ```sh
-wendy --device wendy-lite:PORT device wendy-net configure \
-  --participate=true --ble-mode=coded-s8 --infrastructure-wifi=false \
-  --nan=false --max-links=1 --ble-links=1
-wendy --device wendy-lite:PORT device wendy-net status
+wendy net configure --device wendy-lite:PORT \
+  --participate=true --ble-mode=coded-s8 --infrastructure-wifi=false
+wendy net status --device wendy-lite:PORT
 ```
 
 A radio-mode change saves the configuration and restarts the device after the
 reply. Reconnect afterwards and inspect the saved profile and runtime state with
 `wendy device bluetooth mode --device wendy-lite:PORT` and
-`wendy device wendy-net status --device wendy-lite:PORT`. Check that the desired
+`wendy net status --device wendy-lite:PORT`. Check that the desired
 and applied profiles agree after the restart, then verify actual peer
 connectivity as well as the saved setting. Other mode values are `normal`, `coded-s2`, and `off`; `off` disables the BLE mesh
 carrier while retaining its saved radio profile. Choose one `--ble-mode` value;
@@ -27,8 +26,8 @@ do not combine it with `--ble`. Firmware without the requested coded-mode suppor
 returns an error.
 
 Infrastructure Wi-Fi stays available for management even
-when its mesh carrier is disabled. The example therefore uses BLE for all mesh
-traffic while allowing normal Wi-Fi management. The C6 still permits only one
+when its mesh carrier is disabled. The example disables Wi-Fi mesh connections
+while keeping Wi-Fi management available. The C6 still permits only one
 mesh carrier at a time.
 
 Use the same profile at both ends for range comparisons. A normal-mode scanner

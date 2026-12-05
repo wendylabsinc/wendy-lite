@@ -124,11 +124,13 @@ int main(void)
  expect(0,0,true,2); /* actor carrier is already counted by its actor slot */
  struct wble_mesh_pipe *time=make(1,WBLE_MESH_TIME_PSM,false);
  expect(0,0,true,1); /* signed-time occupies physical, not native actor budget */
- struct wble_mesh_pipe *incoming=make(2,129,false);pending=incoming;
+ struct wble_mesh_pipe *incoming=make(2,129,false);pending=incoming;incoming->peer.server=true;
  expect(1,0,false,0); /* accepted pipe precedes actor ownership */
+ assert(wble_mesh_capacity_snapshot(&c)&&c.external_outgoing==0);
  incoming->owned=true;pending=NULL;expect(0,0,false,0);
  wble_mesh_release(actor);
  expect(1,1,false,0); /* actor pointer gone, before host sees release_requested */
+ assert(wble_mesh_capacity_snapshot(&c)&&c.external_outgoing==1);
  for(unsigned i=0;i<8;i++)expect(1,1,false,0); /* query never consumes teardown */
  retry(NULL);assert(!actor->owned&&actor->closing&&!atomic_load(&actor->release_requested));
  expect(1,1,false,0);
@@ -137,6 +139,7 @@ int main(void)
  /* Own GAP still pins this physical owner until the actual disconnect event. */
  actor->gap_owned=false;retire(actor);expect(0,0,true,1);assert(deletes==3&&wakes==1);
  dialing=true;dial_psm=129;expect(1,0,false,0);
+ assert(wble_mesh_capacity_snapshot(&c)&&c.external_outgoing==1);
  dial_psm=WBLE_MESH_TIME_PSM;expect(0,0,false,0);dialing=false;
  stopping_acls[0]=(struct wble_gap_retirement){.used=true,.handle=25};
  expect(1,1,true,1); /* pipe gone, independently tracked mesh-owned ACL stays charged */

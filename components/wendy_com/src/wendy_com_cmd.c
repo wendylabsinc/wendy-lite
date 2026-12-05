@@ -51,6 +51,9 @@ WendyComResult wcom_cmd_net_get(WendyComNetStatus *status)
 WendyComResult wcom_cmd_net_topology(const WendyComNetTopologyParams *params,
                                      WendyComNetTopologyPage *page)
 {
+    /* The response oneof starts with a different member. Initialize the
+     * selected page, including the optional record's encoding callback. */
+    *page = (WendyComNetTopologyPage)WendyComNetTopologyPage_init_zero;
     return net_delegate && net_delegate->topology ? net_delegate->topology(params, page)
                                                   : WendyComResult_WENDY_COM_RESULT_BAD_STATE;
 }

@@ -39,7 +39,7 @@ typedef enum _WendyComBleProfile {
     WendyComBleProfile_WENDY_COM_BLE_NORMAL = 0,
     WendyComBleProfile_WENDY_COM_BLE_CODED_S2 = 1,
     WendyComBleProfile_WENDY_COM_BLE_CODED_S8 = 2
-} WendyComBleProfile;
+} pb_packed WendyComBleProfile;
 
 typedef enum _WendyComEspnowRate {
     WendyComEspnowRate_WENDY_COM_ESPNOW_RATE_DEFAULT = 0,
@@ -48,7 +48,7 @@ typedef enum _WendyComEspnowRate {
     WendyComEspnowRate_WENDY_COM_ESPNOW_RATE_6_MBPS = 6,
     WendyComEspnowRate_WENDY_COM_ESPNOW_RATE_12_MBPS = 12,
     WendyComEspnowRate_WENDY_COM_ESPNOW_RATE_24_MBPS = 24
-} WendyComEspnowRate;
+} pb_packed WendyComEspnowRate;
 
 typedef enum _WendyComNetState {
     WendyComNetState_WENDY_COM_NET_OFF = 0,
@@ -255,9 +255,9 @@ typedef struct _WendyComBluetoothPowerSetParams {
 /* Reservations include pending setup. Outgoing is a subset of max. */
 typedef struct _WendyComNetLinkLimits {
     bool has_outgoing;
-    uint32_t outgoing;
+    uint8_t outgoing;
     bool has_max;
-    uint32_t max;
+    uint8_t max;
 } WendyComNetLinkLimits;
 
 typedef struct _WendyComNetConfig {
@@ -266,17 +266,17 @@ typedef struct _WendyComNetConfig {
     bool infrastructure_wifi;
     bool nan;
     /* Legacy projections for clients predating per-carrier limits. */
-    uint32_t max_links;
-    uint32_t ble_links;
-    uint32_t wifi_links;
-    uint32_t nan_links;
+    uint8_t max_links;
+    uint8_t ble_links;
+    uint8_t wifi_links;
+    uint8_t nan_links;
     WendyComBleProfile ble_profile;
     bool has_espnow;
     bool espnow;
     bool has_espnow_channel;
-    uint32_t espnow_channel;
+    uint8_t espnow_channel;
     bool has_espnow_links;
-    uint32_t espnow_links; /* Locally initiated links, including setup. */
+    uint8_t espnow_links; /* Locally initiated links, including setup. */
     bool has_espnow_rate;
     WendyComEspnowRate espnow_rate; /* Preferred unicast ceiling. Discovery uses 1 Mbit/s. */
     /* Presence in desired advertises configuration support for this carrier. */
@@ -1781,11 +1781,11 @@ extern const pb_msgdesc_t WendyComMessage_msg;
 #define WendyComHostedCompanionInfo_size         33
 #define WendyComHostedCompanionOtaBeginParams_size 6
 #define WendyComHostedCompanionOtaEndParams_size 0
-#define WendyComNetConfig_size                   126
+#define WendyComNetConfig_size                   78
 #define WendyComNetGetParams_size                0
-#define WendyComNetLinkLimits_size               12
-#define WendyComNetSetParams_size                128
-#define WendyComNetStatus_size                   321
+#define WendyComNetLinkLimits_size               6
+#define WendyComNetSetParams_size                80
+#define WendyComNetStatus_size                   225
 #define WendyComNetTopologyParams_size           17
 #define WendyComOpenChannel_size                 0
 #define WendyComPingParams_size                  0
