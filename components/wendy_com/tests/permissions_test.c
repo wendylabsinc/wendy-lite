@@ -146,7 +146,9 @@ static void handshake(struct wire *wire, int id)
 
 static WendyComResult command(struct wire *wire, int id, uint8_t channel, pb_size_t tag)
 {
-    WendyComMessage message = WendyComMessage_init_zero;
+    WendyComMessage message;
+    /* Each test can select a different member of the command's params oneof. */
+    memset(&message, 0, sizeof message);
     message.which_msg = WendyComMessage_command_tag;
     message.msg.command.request_id = 55;
     message.msg.command.which_params = tag;

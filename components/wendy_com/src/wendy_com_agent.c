@@ -405,7 +405,10 @@ static void _process_command(struct _agent_link *link, const WendyComCommand *cm
     }
     int client_id = channel->client_id;
 
-    WendyComMessage out = WendyComMessage_init_zero;
+    /* Command delegates select different response oneof members. Clear their
+     * optional fields and callbacks before the selected delegate fills them. */
+    WendyComMessage out;
+    memset(&out, 0, sizeof out);
     out.which_msg = WendyComMessage_response_tag;
     WendyComResponse *resp = &out.msg.response;
     resp->request_id = cmd->request_id;

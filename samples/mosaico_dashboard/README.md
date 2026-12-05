@@ -94,13 +94,13 @@ SDK's CPU-only restart stalling on this board.
 ## Join the mesh
 
 Enroll Mosaico in the same tenant as the other peers and configure Wi-Fi through
-USB or BLE management. Wendy Net is included in this profile and starts off.
-For example, select its USB port and enable Wi-Fi mesh:
+USB or BLE management. This profile enables Wendy Net by default. To enable
+Wi-Fi mesh and check its status over USB, run:
 
 ```sh
-wendy --device wendy-lite:PORT device wendy-net configure \
-  --participate=true --infrastructure-wifi=true --nan=false
-wendy --device wendy-lite:PORT device wendy-net status
+wendy net configure --device wendy-lite:PORT \
+  --participate=true --infrastructure-wifi=true
+wendy net status --device wendy-lite:PORT
 ```
 
 Omitted settings retain their previous values. Peers discover each other over
