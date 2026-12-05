@@ -15,6 +15,7 @@
 #endif
 #define WND_RECEIPTS_MAX (8 + 65 * WND_ORIGINS_MAX)
 #define WND_UNSUPPORTED 5
+#define WND_CONFLICT 6
 struct wnd_manifest {
     uint8_t device[16];
     struct wn_origin origin;
@@ -123,7 +124,8 @@ int wnd_key_pin(struct wnd_directory *, const uint8_t device[16], bool pinned);
  * metadata preserves leaf/issuer dates for the owner's current-clock checks.
  * unix_ms is ABI-only. Equal/lower revisions never restart either deadline.
  * Returns 0 for
- * accepted/idempotent;1 stale/expired;2 identity needed;-1 invalid;3 full.
+ * accepted/idempotent;1 stale/expired;2 identity needed;-1 invalid;3 full;
+ * WND_CONFLICT for a verified different body at a remembered revision.
  * Device receipts grow on demand in RAM; allocation pressure returns3 without
  * evicting another floor. No flash operation occurs. */
 int wnd_accept(struct wnd_directory *, const void *, size_t, int64_t unix_ms, int64_t monotonic_us);

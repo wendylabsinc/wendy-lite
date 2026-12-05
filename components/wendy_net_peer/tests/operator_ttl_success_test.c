@@ -145,7 +145,8 @@ static void lifecycle(const struct wendy_pki_operator_peer *peer)
                                          now + lifetime + 3) == 1);
     fixture(&higher, peer, 1, 5, issued, 100, true, 1);
     assert(wno_accept_manifest_verified(&d, &higher.proof, peer, 0,
-                                         now + lifetime + 4) < 0);
+                                         now + lifetime + 4) == WNO_CONFLICT);
+    assert(!d.entries && !r->withdrawn && r->receipt_deadline_us == now + 10 * lifetime);
     const int64_t replacement = now + 2 * lifetime;
     fixture(&higher, peer, 1, 6, issued, 100, false, 1);
     renewed.signing_not_before = peer->signing_not_before;
