@@ -133,6 +133,7 @@ struct wcom_sensor_link_delegate {
     // Optional alternative to on_sensor_link_subscribe. On PENDING, copy the
     // request before returning and call done exactly once on the com task.
     // Disconnect may arrive before done, and cancels the pending subscription.
+    // Other clients can call this again before done runs.
     enum wcom_sensor_link_result (*on_sensor_link_subscribe_async)(
         int client_id, const uint32_t *channel_ids, size_t count,
         wcom_sensor_link_subscribe_done_t done);
