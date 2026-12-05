@@ -89,13 +89,46 @@ typedef struct _wendy_lite_sensorlink_SensorData {
     uint32_t channel_id;
     uint32_t frame_seq; /* wraps at 32 bits */
     uint32_t chunk_seq;
+    /* When the first sample in the frame was taken, in microseconds on the
+ source's own clock. That clock need not be wall time: a Wendy Lite counts
+ from its boot. A source that does not stamp its frames leaves this zero.
+ A forwarding agent passes it through unchanged. */
     uint64_t ts_us;
     uint32_t flags; /* bit0 = keyframe, bit1 = last chunk in frame */
     pb_callback_t payload;
+    /* How far ts_us may be from the instant that sample was really taken, in
+ microseconds on the same clock: the sample was taken no earlier than
+ ts_us - ts_uncertainty_us and no later than ts_us + ts_uncertainty_us.
+ The source that took the sample measures it, for example as half the time
+ the read took. It says nothing about how the source's clock relates to any
+ other clock; a receiver that places the sample on its own clock adds the
+ uncertainty of doing so. Absent means the source makes no claim, which is
+ not the same as zero. Receivers read it from the first chunk of a frame,
+ as they do ts_us. A forwarding agent passes it through unchanged and never
+ adds one of its own. */
+    bool has_ts_uncertainty_us;
+    uint32_t ts_uncertainty_us;
 } wendy_lite_sensorlink_SensorData;
 
+/* A keep-alive, and the way one end relates the other's clock to its own.
+ SensorData.ts_us is on the source's clock, and arrival time alone is late by
+ however long the frame travelled. A ping and its reply bracket that time.
+
+ A peer that gets a Ping without rx_us sends it back with ts_us unchanged and
+ rx_us and tx_us set. It never answers one that has rx_us, and an older peer
+ answers nothing. The sender of the ping notes on its own clock when it sent
+ (s) and when the reply arrived (r). The replier's clock is then ahead of its
+ own by ((rx_us - s) + (tx_us - r)) / 2, known to within
+ ((r - s) - (tx_us - rx_us)) / 2. A ping is between the two ends of one
+ connection; a forwarding agent does not relay it. */
 typedef struct _wendy_lite_sensorlink_Ping {
-    uint64_t ts_us;
+    uint64_t ts_us; /* the sender's choice, usually its send time; a reply returns it */
+    /* Set only on a reply: the replier's clock, the one its ts_us in SensorData
+ is on, in microseconds. */
+    bool has_rx_us;
+    uint64_t rx_us; /* when the ping arrived */
+    bool has_tx_us;
+    uint64_t tx_us; /* when the reply was sent */
 } wendy_lite_sensorlink_Ping;
 
 /* Every message on the wire is an Envelope, so framing needs only one type. */
@@ -148,8 +181,8 @@ extern "C" {
 #define wendy_lite_sensorlink_GetSensorManifest_init_default {0}
 #define wendy_lite_sensorlink_Subscribe_init_default {0, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}}
 #define wendy_lite_sensorlink_Unsubscribe_init_default {0, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}}
-#define wendy_lite_sensorlink_SensorData_init_default {0, 0, 0, 0, 0, {{NULL}, NULL}}
-#define wendy_lite_sensorlink_Ping_init_default  {0}
+#define wendy_lite_sensorlink_SensorData_init_default {0, 0, 0, 0, 0, {{NULL}, NULL}, false, 0}
+#define wendy_lite_sensorlink_Ping_init_default  {0, false, 0, false, 0}
 #define wendy_lite_sensorlink_Envelope_init_default {0, {wendy_lite_sensorlink_SensorManifest_init_default}}
 #define wendy_lite_sensorlink_VideoFormat_init_zero {_wendy_lite_sensorlink_VideoFormat_Codec_MIN, 0, 0, 0}
 #define wendy_lite_sensorlink_AudioFormat_init_zero {_wendy_lite_sensorlink_AudioFormat_Codec_MIN, 0, 0}
@@ -160,8 +193,8 @@ extern "C" {
 #define wendy_lite_sensorlink_GetSensorManifest_init_zero {0}
 #define wendy_lite_sensorlink_Subscribe_init_zero {0, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}}
 #define wendy_lite_sensorlink_Unsubscribe_init_zero {0, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}}
-#define wendy_lite_sensorlink_SensorData_init_zero {0, 0, 0, 0, 0, {{NULL}, NULL}}
-#define wendy_lite_sensorlink_Ping_init_zero     {0}
+#define wendy_lite_sensorlink_SensorData_init_zero {0, 0, 0, 0, 0, {{NULL}, NULL}, false, 0}
+#define wendy_lite_sensorlink_Ping_init_zero     {0, false, 0, false, 0}
 #define wendy_lite_sensorlink_Envelope_init_zero {0, {wendy_lite_sensorlink_SensorManifest_init_zero}}
 
 /* Field tags (for use in manual encoding/decoding) */
@@ -193,7 +226,10 @@ extern "C" {
 #define wendy_lite_sensorlink_SensorData_ts_us_tag 4
 #define wendy_lite_sensorlink_SensorData_flags_tag 5
 #define wendy_lite_sensorlink_SensorData_payload_tag 6
+#define wendy_lite_sensorlink_SensorData_ts_uncertainty_us_tag 7
 #define wendy_lite_sensorlink_Ping_ts_us_tag     1
+#define wendy_lite_sensorlink_Ping_rx_us_tag     2
+#define wendy_lite_sensorlink_Ping_tx_us_tag     3
 #define wendy_lite_sensorlink_Envelope_manifest_tag 1
 #define wendy_lite_sensorlink_Envelope_subscribe_tag 2
 #define wendy_lite_sensorlink_Envelope_data_tag  3
@@ -269,12 +305,15 @@ X(a, STATIC,   SINGULAR, UINT32,   frame_seq,         2) \
 X(a, STATIC,   SINGULAR, UINT32,   chunk_seq,         3) \
 X(a, STATIC,   SINGULAR, UINT64,   ts_us,             4) \
 X(a, STATIC,   SINGULAR, UINT32,   flags,             5) \
-X(a, CALLBACK, SINGULAR, BYTES,    payload,           6)
+X(a, CALLBACK, SINGULAR, BYTES,    payload,           6) \
+X(a, STATIC,   OPTIONAL, UINT32,   ts_uncertainty_us,   7)
 #define wendy_lite_sensorlink_SensorData_CALLBACK pb_default_field_callback
 #define wendy_lite_sensorlink_SensorData_DEFAULT NULL
 
 #define wendy_lite_sensorlink_Ping_FIELDLIST(X, a) \
-X(a, STATIC,   SINGULAR, UINT64,   ts_us,             1)
+X(a, STATIC,   SINGULAR, UINT64,   ts_us,             1) \
+X(a, STATIC,   OPTIONAL, UINT64,   rx_us,             2) \
+X(a, STATIC,   OPTIONAL, UINT64,   tx_us,             3)
 #define wendy_lite_sensorlink_Ping_CALLBACK NULL
 #define wendy_lite_sensorlink_Ping_DEFAULT NULL
 
@@ -327,7 +366,7 @@ extern const pb_msgdesc_t wendy_lite_sensorlink_Envelope_msg;
 #define WENDYLITE_V1_SENSORLINK_PB_H_MAX_SIZE    wendy_lite_sensorlink_Subscribe_size
 #define wendy_lite_sensorlink_AudioFormat_size   14
 #define wendy_lite_sensorlink_GetSensorManifest_size 0
-#define wendy_lite_sensorlink_Ping_size          11
+#define wendy_lite_sensorlink_Ping_size          33
 #define wendy_lite_sensorlink_Subscribe_size     96
 #define wendy_lite_sensorlink_Unsubscribe_size   96
 #define wendy_lite_sensorlink_VideoFormat_size   20
