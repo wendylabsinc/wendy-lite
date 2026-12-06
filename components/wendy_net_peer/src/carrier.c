@@ -138,11 +138,10 @@ static int reserve_frame(struct wnc_carrier *c, unsigned category, size_t size,
     }
     if (c->queued > bound || allocation > bound - c->queued)
         return WNC_LIMIT;
-    struct wnc_frame *f = wendy_net_calloc(1, allocation);
+    struct wnc_frame *f = wendy_net_malloc(allocation);
     if (!f)
         return WNC_NOMEM;
-    f->size = size;
-    f->category = (uint8_t)category;
+    *f = (struct wnc_frame){.size = size, .category = (uint8_t)category};
     *out = f;
     return 0;
 }
@@ -213,11 +212,12 @@ int wnc_enqueue_priority(struct wnc_carrier *c, const void *data, size_t size, b
 {
     return enqueue(c, data, size, control, true);
 }
-/* Keep both existing fragment envelopes in a single FIFO node and TLS write. */
-static int enqueue_split_packet(struct wnc_carrier *c, const void *packet, size_t size, uint32_t id)
+/* Write the existing fragment envelopes directly into their shared FIFO node. */
+static int enqueue_buffered_packet(struct wnc_carrier *c, const void *packet, size_t size, uint32_t id)
 {
     struct wnc_frame *f;
-    int err = reserve_frame(c, WNC_IP, size + 2 * (5 + 9), &f);
+    size_t fragments = size > WN_DATAGRAM_MAX - 9 ? 2 : 1;
+    int err = reserve_frame(c, WNC_IP, size + fragments * (5 + 9), &f);
     if (err)
         return err;
     size_t out = 0;
@@ -238,8 +238,8 @@ int wnc_enqueue_packet(struct wnc_carrier *c, const void *packet, size_t size, u
 {
     if (!c || !c->io.write || !packet || size < 40 || size > WN_MTU)
         return WNC_INVALID;
-    if (c->batch_ip && size > WN_DATAGRAM_MAX - 9)
-        return enqueue_split_packet(c, packet, size, id);
+    if (c->batch_ip)
+        return enqueue_buffered_packet(c, packet, size, id);
     struct wnc_frame *tail = c->tail;
     struct wnc_frame *class_tail = c->class_tail[WNC_IP];
     size_t queued = c->queued;
@@ -316,13 +316,11 @@ static struct wnc_frame *join_ready_ip(struct wnc_carrier *c)
     }
     if (count == 1)
         return first;
-    struct wnc_frame *bundle = wendy_net_calloc(1, sizeof *bundle + total);
+    struct wnc_frame *bundle = wendy_net_malloc(sizeof *bundle + total);
     if (!bundle)
         return first;
-    bundle->size = total;
-    bundle->category = WNC_IP;
-    bundle->next = last->next;
-    bundle->class_next = last->class_next;
+    *bundle = (struct wnc_frame){.size = total, .category = WNC_IP,
+                                 .next = last->next, .class_next = last->class_next};
     if (bundle->next)
         bundle->next->previous = bundle;
     else

@@ -51,6 +51,9 @@ WendyComResult wcom_cmd_net_get(WendyComNetStatus *status)
 WendyComResult wcom_cmd_net_topology(const WendyComNetTopologyParams *params,
                                      WendyComNetTopologyPage *page)
 {
+    /* The response oneof starts with a different member. Initialize the
+     * selected page, including the optional record's encoding callback. */
+    *page = (WendyComNetTopologyPage)WendyComNetTopologyPage_init_zero;
     return net_delegate && net_delegate->topology ? net_delegate->topology(params, page)
                                                   : WendyComResult_WENDY_COM_RESULT_BAD_STATE;
 }
@@ -368,7 +371,7 @@ void wcom_cmd_set_app_delegate(const struct wcom_app_delegate *delegate)
 
 // The delegate speaks wcom_sensor_link_result; the protocol speaks
 // WendyComResult, which has no general failure code beyond UNKNOWN_ERROR.
-static WendyComResult _to_com_result(enum wcom_sensor_link_result result)
+WendyComResult wcom_cmd_sensor_link_result(enum wcom_sensor_link_result result)
 {
     switch (result) {
     case WCOM_SENSOR_LINK_OK:
@@ -427,22 +430,25 @@ WendyComResult wcom_cmd_sensor_link_get_manifest(wendy_lite_sensorlink_SensorMan
             break;
         }
     }
-    return _to_com_result(result);
+    return wcom_cmd_sensor_link_result(result);
 }
 
-WendyComResult wcom_cmd_sensor_link_subscribe(int client_id, const uint32_t *channel_ids, size_t count)
+enum wcom_sensor_link_result wcom_cmd_sensor_link_subscribe(
+    int client_id, const uint32_t *channel_ids, size_t count, wcom_sensor_link_subscribe_done_t done)
 {
     ESP_LOGI(TAG, "SENSOR_LINK_SUBSCRIBE client=%d count=%zu", client_id, count);
+    if (_sensor_link_delegate && _sensor_link_delegate->on_sensor_link_subscribe_async)
+        return _sensor_link_delegate->on_sensor_link_subscribe_async(client_id, channel_ids, count, done);
     if (_sensor_link_delegate && _sensor_link_delegate->on_sensor_link_subscribe)
-        return _to_com_result(_sensor_link_delegate->on_sensor_link_subscribe(client_id, channel_ids, count));
-    return WendyComResult_WENDY_COM_RESULT_OK;
+        return _sensor_link_delegate->on_sensor_link_subscribe(client_id, channel_ids, count);
+    return WCOM_SENSOR_LINK_OK;
 }
 
 WendyComResult wcom_cmd_sensor_link_unsubscribe(int client_id, const uint32_t *channel_ids, size_t count)
 {
     ESP_LOGI(TAG, "SENSOR_LINK_UNSUBSCRIBE client=%d count=%zu", client_id, count);
     if (_sensor_link_delegate && _sensor_link_delegate->on_sensor_link_unsubscribe)
-        return _to_com_result(_sensor_link_delegate->on_sensor_link_unsubscribe(client_id, channel_ids, count));
+        return wcom_cmd_sensor_link_result(_sensor_link_delegate->on_sensor_link_unsubscribe(client_id, channel_ids, count));
     return WendyComResult_WENDY_COM_RESULT_OK;
 }
 

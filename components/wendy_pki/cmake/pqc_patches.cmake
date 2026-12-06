@@ -111,7 +111,8 @@ function(wendy_patch_mbedtls source)
         "${component_dir}/patches/esp-pqc-mbedtls-mldsa65-certificate-verify.patch"
         "${component_dir}/patches/esp-pqc-mbedtls-known-issuer-candidates.patch"
         "${component_dir}/patches/esp-pqc-mbedtls-binary-alpn.patch"
-        "${component_dir}/patches/esp-pqc-mbedtls-resumption-observation.patch")
+        "${component_dir}/patches/esp-pqc-mbedtls-resumption-observation.patch"
+        "${component_dir}/patches/esp-pqc-mbedtls-hybrid-kem-server.patch")
     foreach(target __idf_mbedtls mbedtls mbedx509 tfpsacrypto builtin extras platform utilities everest p256-m)
         wendy_redirect_dependency_target(${target} "${source}" "${destination}")
         if(ESP_PLATFORM)

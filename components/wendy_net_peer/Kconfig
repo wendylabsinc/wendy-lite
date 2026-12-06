@@ -98,6 +98,14 @@ menu "Wendy Net native peer"
             infrastructure carriers scan and dial available peers, without
             publishing a mesh advertisement or accepting inbound carriers.
             Physical management and VIP services keep their normal listeners.
+    config WENDY_NET_USB
+        bool "Accept a mesh stream over native USB Serial/JTAG"
+        depends on WENDY_NET_ROUTER && !WENDY_NET_CONSTRAINED_PROFILE && WENDY_USJ && !WENDY_USJ_USE_UART
+        default n
+        help
+            When mesh participation is enabled, allow one wired WendyCom
+            client to open a mutually authenticated router stream.
+
     config WENDY_NET_RETAIN_TLS_INPUT
         bool "Retain one active-mesh TLS input workspace"
         depends on WENDY_NET_ROUTER

@@ -8,8 +8,8 @@ one neighbour and does not forward traffic for other devices.
 
 Wendy Net is **on by default** when the firmware supports a carrier. It joins
 after enrollment when a peer is reachable. ESP32-C6 defaults to Wi-Fi when
-available. Multi-carrier profiles use their compiled Wi-Fi and BLE carriers.
-Saved settings take precedence.
+available. Multi-carrier profiles enable Wi-Fi, BLE and ESP-NOW wherever the
+firmware supports them. Saved carrier choices take precedence.
 
 Devices automatically reuse known certificate authorities during connection
 setup. Only the leaf and missing intermediates need transmitting; no manual
@@ -22,8 +22,8 @@ The release catalog includes these profiles with Wendy Net and WASM support:
 
 | Profile | Required hardware | Guest linear-memory ceiling | Mesh memory ceiling | Mesh connections |
 | --- | --- | --- | --- | --- |
-| `esp32c5_net_psram` | ESP32-C5, 8 MiB flash and 8 MiB quad PSRAM | 5 MiB | 2 MiB total, PSRAM preferred | Up to 3 BLE and 3 Wi-Fi |
-| `esp32c6_net` | ESP32-C6, 8 MiB flash | 64 KiB | 160 KiB internal RAM | One BLE **or** one Wi-Fi |
+| `esp32c5_net_psram` | ESP32-C5, 8 MiB flash and 8 MiB quad PSRAM | 5 MiB | 2 MiB total, PSRAM preferred | Up to 8 total, including at most 3 BLE |
+| `esp32c6_net` | ESP32-C6, 8 MiB flash | 64 KiB | 160 KiB internal RAM | One connection over BLE, Wi-Fi or ESP-NOW |
 
 Memory ceilings bound allocations; they are not reserved when mesh is off or
 preallocated in full when it starts. Radio and internal-memory availability can
@@ -68,52 +68,58 @@ configure its Wi-Fi connection first. Select it through its existing management
 connection; USB is useful while changing wireless settings. Replace `PORT` below
 with the serial device shown by `wendy discover`.
 
-For a C5 with both transports enabled:
+For example, use these settings on a C5 to enable Bluetooth and Wi-Fi and
+allow one more incoming Wi-Fi connection after the board has started two.
 
 ```sh
-wendy --device wendy-lite:PORT device wendy-net configure \
-  --participate=true --ble=true --infrastructure-wifi=true --nan=false \
-  --ble-links=3 --wifi-links=3 --max-links=6
-wendy --device wendy-lite:PORT device wendy-net status
+wendy net configure --device wendy-lite:PORT \
+  --participate=true --ble=true --infrastructure-wifi=true \
+  --wifi-outgoing-links=2 --wifi-max-links=3
+wendy net status --device wendy-lite:PORT
 ```
 
-For a C6 using Wi-Fi:
+A fresh PSRAM board can start two Wi-Fi connections and have four in total.
+The outgoing limit counts connections the board starts. The maximum counts
+incoming and outgoing connections together, including connections being set up.
+All carriers share the board’s capacity. Run `wendy net status` to see the
+capacity and the limits for each carrier.
+
+The constrained C6 starts with Wi-Fi and connects to one peer at a time. To
+switch back to Wi-Fi from another carrier, use the following command.
 
 ```sh
-wendy --device wendy-lite:PORT device wendy-net configure \
-  --participate=true --ble=false --infrastructure-wifi=true --nan=false \
-  --wifi-links=1 --max-links=1
+wendy net configure --device wendy-lite:PORT \
+  --participate=true --ble=false --espnow=false --infrastructure-wifi=true
 ```
 
-To select BLE instead, set `--ble=true --infrastructure-wifi=false`. C6 enforces
-this choice at runtime; it does not need a different firmware image. A change
-between BLE and Wi-Fi saves the settings and restarts the device. The CLI reports
-that settings were applied and the device is restarting. Reconnect afterwards.
-Enabling both returns a one-carrier-only error. An unavailable BLE, Wi-Fi or NAN
-carrier returns an explicit unsupported-carrier error rather than silently
-ignoring the request. NAN is not available in these profiles.
+To select BLE, set `--ble=true --infrastructure-wifi=false`. If the C6 was
+using ESP-NOW, include `--espnow=false` when switching to Wi-Fi or BLE.
+Switching between BLE and Wi-Fi restarts the board. Reconnect after it boots
+and run `wendy net status` to check the change.
 
-Omitted settings retain their previous values. Status reports the requested and
-applied settings, connection state, active links and mesh memory use. Peers are
-discovered automatically over mDNS and BLE and authenticated before use; there
-is no per-neighbour leaf configuration.
+Omitted settings keep their saved values. Status reports the requested and
+applied settings, connection state, active links and mesh memory use. Enabled
+carriers discover nearby peers automatically and authenticate them before use.
 
 ### ESP-NOW
 
-The C5 and C6 profiles can also use ESP-NOW v2. The FireBeetle P4 native
-profile uses its C6 companion with the Wendy ESP-Hosted bridge. Enable ESP-NOW
-and select the same 2.4 GHz channel on the participating devices:
+The XIAO ESP32-S3 native profile and the C5 and C6 profiles can use ESP-NOW
+v2. The FireBeetle P4 native profile uses its C6 companion with the Wendy
+ESP-Hosted bridge. Enable ESP-NOW and select the same 2.4 GHz channel on the
+participating devices:
 
 ```sh
-wendy --device wendy-lite:PORT device wendy-net configure \
+wendy net configure --device wendy-lite:PORT \
   --participate=true --espnow=true --espnow-channel=11
 ```
 
 On the standalone C6, also set `--ble=false --infrastructure-wifi=false` in
-the same command. Its one-connection total still applies. On PSRAM profiles,
-`--espnow-links` limits locally initiated ESP-NOW links to at most three.
-Incoming and outgoing links share the existing `--max-links` budget with BLE
-and infrastructure Wi-Fi. Use `--espnow=false` to disable the carrier.
+the same command. Its one-connection total still applies. Fresh multi-carrier
+boards with ESP-NOW start with it enabled and allow two outgoing connections
+and three in total. Adjust these with `--espnow-outgoing-links` and
+`--espnow-max-links`, or turn ESP-NOW off with `--espnow=false`. On the
+FireBeetle P4, the carrier can start once the companion confirms support and
+the radio channel is available.
 
 Set `--espnow-rate` to `1`, `2`, `6`, `12`, or `24` Mbit/s to cap the preferred
 unicast PHY rate. The default is `12`. Discovery and initial connection setup
@@ -131,9 +137,11 @@ If the configured AP is unreachable, ESP-NOW can start during Wi-Fi retry
 backoff. Later retry scans can pause radio traffic while the TCP session stays
 open. ESP-NOW error codes are firmware diagnostics and can change across builds.
 
-Firmware with ESP-NOW reads saved settings from older firmware. If you roll
-back to a build without ESP-NOW, it reads the settings last saved by the older
-firmware. Reapply any carrier changes you want to keep after a rollback.
+Firmware with ESP-NOW reads saved settings from older firmware. Older builds
+that use a separate settings record resume their previously saved configuration.
+On an S3, before downgrading to firmware without native ESP-NOW,
+enable a carrier the older build supports and save with ESP-NOW disabled.
+Otherwise that build can reject the saved settings and disable participation.
 
 For a FireBeetle P4 release that includes a C6 companion image, `wendy install`
 checks and updates the radio over native USB after installing Wendy Lite. To
@@ -157,7 +165,7 @@ idf.py -C /tmp/wendy-hosted-espnow/slave merge-bin -o /tmp/network_adapter.facto
 Disable participation with:
 
 ```sh
-wendy --device wendy-lite:PORT device wendy-net configure --participate=false
+wendy net configure --device wendy-lite:PORT --participate=false
 ```
 
 Disabling stops mesh tasks and releases their allocations. Ordinary management
@@ -263,6 +271,22 @@ Publishing a guest service does not automatically create a SensorLink channel.
 Wi-Fi mesh connections use TCP with TLS; BLE uses TLS over L2CAP. WendyOS peers
 also support Lite's TCP transport alongside their normal QUIC connections.
 Authentication and destination encryption apply across intermediate routers.
+
+### Connect a XIAO S3 relay over USB
+
+Use the native USB port on an enrolled XIAO S3 with the USB mesh carrier
+enabled in its firmware. The source-build profile is
+`boards/seeed_xiao_esp32s3_usb_relay.cfg`. Match the flash layout and PSRAM
+settings to your module.
+
+Plug the relay into a participating WendyOS host or a laptop signed in to the
+same organization. On the laptop, run `wendy net connect`. Check
+`wendy net topology --local-cli` on the laptop or `wendy net topology --device
+<host>` on WendyOS for an authenticated `lite-usb` peer. A remote camera reached
+over ESP-NOW keeps its own identity. Select that camera from
+`wendy discover --type mesh` to list or stream its channels. The XIAO camera
+serves one video subscriber per channel and accepts a concurrent management
+connection.
 
 ## Guest applications and small-device limits
 

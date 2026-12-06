@@ -6,6 +6,7 @@
 #include <arpa/inet.h>
 #include "wendy_com_agent.h"
 #include "wendy_com_link.h"
+#include "wendy_com_usb_mesh.h"
 #include "wendy_com_cmd.h"
 #include "wendy_pki.h"
 #include "wendy_conf.h"
@@ -20,7 +21,7 @@
 //--- literals ---//
 
 #define _PROTOCOL_VERSION_MAJOR 2
-#define _PROTOCOL_VERSION_MINOR 0
+#define _PROTOCOL_VERSION_MINOR 1
 
 #define _CHANNELS_PER_LINK_COUNT 4
 
@@ -43,6 +44,8 @@ struct _agent_link {
     bool handshake_done;
     uint32_t net_reply_token;
     uint32_t bluetooth_power_reply_token;
+    int pending_sensor_client;
+    uint32_t pending_sensor_request;
     uint32_t rx_channel; // channel of the inbound message currently being handled
     // When that message's header arrived. Read from esp_timer_get_time()
     // because the producers stamp SensorData.ts_us with it, and a ping
@@ -213,11 +216,11 @@ static void _done_sending_msg(int link_id, const struct wcom_tx_chunk *chunk, bo
         _start_recv_header(link);
 }
 
-static void _start_sending_msg(struct _agent_link *link, void *body, size_t size)
+static void _start_sending_msg(struct _agent_link *link, void *body, size_t size, uint8_t category)
 {
     link->header.magic = WCOM_AGENT_MSG_MAGIC;
     link->header.version = WCOM_AGENT_MSG_VERSION;
-    link->header.category = 0;
+    link->header.category = category;
     // Replies go out on the channel of the message they answer. The agent
     // handles one message at a time per link, so rx_channel is still the
     // triggering message's channel here.
@@ -261,7 +264,21 @@ static void _send_message(struct _agent_link *link, const WendyComMessage *out)
         return;
     }
 
-    _start_sending_msg(link, buf, out_stream.bytes_written);
+    _start_sending_msg(link, buf, out_stream.bytes_written, 0);
+}
+
+static void _sensor_subscribe_done(int client_id, enum wcom_sensor_link_result result)
+{
+    struct _agent_link *link = _get_client_ref(client_id).link;
+    if (!link || link->pending_sensor_client != client_id)
+        return;
+
+    link->pending_sensor_client = 0;
+    WendyComMessage out = WendyComMessage_init_zero;
+    out.which_msg = WendyComMessage_response_tag;
+    out.msg.response.request_id = link->pending_sensor_request;
+    out.msg.response.result = wcom_cmd_sensor_link_result(result);
+    _send_message(link, &out);
 }
 
 static void _process_handshake(struct _agent_link *link, const WendyComHandshake *hs)
@@ -282,6 +299,9 @@ static void _process_handshake(struct _agent_link *link, const WendyComHandshake
     out.msg.handshake.has_version = true;
     out.msg.handshake.version.major = _PROTOCOL_VERSION_MAJOR;
     out.msg.handshake.version.minor = _PROTOCOL_VERSION_MINOR;
+#if CONFIG_WENDY_NET_USB
+    out.msg.handshake.usb_mesh_supported = wcom_link_is_local(link->link_id);
+#endif
     _send_message(link, &out);
 }
 
@@ -394,7 +414,10 @@ static void _process_command(struct _agent_link *link, const WendyComCommand *cm
     }
     int client_id = channel->client_id;
 
-    WendyComMessage out = WendyComMessage_init_zero;
+    /* Command delegates select different response oneof members. Clear their
+     * optional fields and callbacks before the selected delegate fills them. */
+    WendyComMessage out;
+    memset(&out, 0, sizeof out);
     out.which_msg = WendyComMessage_response_tag;
     WendyComResponse *resp = &out.msg.response;
     resp->request_id = cmd->request_id;
@@ -588,11 +611,20 @@ static void _process_command(struct _agent_link *link, const WendyComCommand *cm
         resp->which_data = WendyComResponse_sensor_link_manifest_tag;
         resp->result = wcom_cmd_sensor_link_get_manifest(&resp->data.sensor_link_manifest);
         break;
-    case WendyComCommand_sensor_link_subscribe_tag:
-        resp->result = wcom_cmd_sensor_link_subscribe(client_id,
+    case WendyComCommand_sensor_link_subscribe_tag: {
+        enum wcom_sensor_link_result result = wcom_cmd_sensor_link_subscribe(client_id,
             cmd->params.sensor_link_subscribe.channel_id,
-            cmd->params.sensor_link_subscribe.channel_id_count);
+            cmd->params.sensor_link_subscribe.channel_id_count, _sensor_subscribe_done);
+        if (result == WCOM_SENSOR_LINK_PENDING) {
+            // RX for this link resumes when the deferred reply is sent.
+            // Other links and queued sensor frames can keep progressing.
+            link->pending_sensor_client = client_id;
+            link->pending_sensor_request = cmd->request_id;
+            return;
+        }
+        resp->result = wcom_cmd_sensor_link_result(result);
         break;
+    }
     case WendyComCommand_sensor_link_unsubscribe_tag:
         resp->result = wcom_cmd_sensor_link_unsubscribe(client_id,
             cmd->params.sensor_link_unsubscribe.channel_id,
@@ -761,6 +793,13 @@ static void _done_recv_body(int link_id, const struct wcom_rx_chunk *chunk, bool
     if (link_id != link->link_id)
         return;
 
+#if CONFIG_WENDY_NET_USB
+    if (link->header.category == WCOM_USB_CATEGORY) {
+        size_t size = wcom_usb_exchange(link_id, chunk->data, chunk->size);
+        _start_sending_msg(link, chunk->data, size, WCOM_USB_CATEGORY);
+        return;
+    }
+#endif
     _process_message(link, chunk->data, chunk->size);
 }
 
@@ -799,7 +838,16 @@ static void _discard_body(struct _agent_link *link)
 static void _start_recv_body(struct _agent_link *link)
 {
     size_t body_size = ntohs(link->header.body_size);
-    if (link->header.category != 0) {
+    bool mesh = false;
+#if CONFIG_WENDY_NET_USB
+    mesh = link->header.category == WCOM_USB_CATEGORY && !link->rx_channel &&
+           link->handshake_done && wcom_link_is_local(link->link_id);
+    if (mesh && body_size > WCOM_USB_BODY) {
+        wcom_close(link->link_id);
+        return;
+    }
+#endif
+    if (link->header.category != 0 && !mesh) {
         link->discard_remaining = body_size;
         _discard_body(link);
         return;
@@ -810,7 +858,7 @@ static void _start_recv_body(struct _agent_link *link)
         wcom_close(link->link_id);
         return;
     }
-    link->rx_chunk.data = _get_buffer(link, body_size);
+    link->rx_chunk.data = _get_buffer(link, mesh ? WCOM_USB_BODY : body_size);
     if (!link->rx_chunk.data) {
         wcom_close(link->link_id);
         return;
@@ -871,6 +919,7 @@ static void _on_link_state_changed(
                 ch->discard_remaining = 0;
                 ch->net_reply_token = 0;
                 ch->bluetooth_power_reply_token = 0;
+                ch->pending_sensor_client = 0;
                 ch->rx_channel = 0;
                 for (int i = 0; i < _CHANNELS_PER_LINK_COUNT; i++) {
                     ch->channels[i].client_id = 0;
@@ -886,6 +935,9 @@ static void _on_link_state_changed(
         for (int i = 0; i < WCOM_LINK_COUNT; i++) {
             struct _agent_link *link = &_links[i];
             if (link->link_id == link_id) {
+#if CONFIG_WENDY_NET_USB
+                wcom_usb_disconnect(link_id);
+#endif
                 uint32_t token = link->net_reply_token;
                 link->net_reply_token = 0;
                 if (token)
@@ -894,6 +946,7 @@ static void _on_link_state_changed(
                 link->bluetooth_power_reply_token = 0;
                 if (token)
                     wcom_cmd_bluetooth_power_reply_complete(token);
+                link->pending_sensor_client = 0;
                 for (int j = 0; j < _CHANNELS_PER_LINK_COUNT; j++) {
                     if (link->channels[j].client_id != 0) {
                         wcom_cmd_client_disconnected(link->channels[j].client_id);

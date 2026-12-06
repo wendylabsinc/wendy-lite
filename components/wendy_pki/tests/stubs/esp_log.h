@@ -1,4 +1,6 @@
 #pragma once
+#include <stdarg.h>
+typedef int (*vprintf_like_t)(const char *, va_list);
 #if WENDY_MESH_TEST_LOG
 #include <stdio.h>
 #define ESP_LOGE(tag, ...) do { (void)(tag); fprintf(stderr, __VA_ARGS__); fputc('\n',stderr); } while(0)

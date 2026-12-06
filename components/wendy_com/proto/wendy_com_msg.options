@@ -18,9 +18,24 @@ WendyComSyncTimeParams.response type:FT_CALLBACK
 WendyComEnrollmentResetParams.expected_device_id max_size:13
 WendyComEnrollmentResetParams.nonce_hex max_size:65
 
+# Lite's compiled mesh slot ceiling is eight. Keep both directions and the
+# legacy projections byte-sized in the desired and applied topology views.
+WendyComNetLinkLimits.outgoing int_size:IS_8
+WendyComNetLinkLimits.max int_size:IS_8
+WendyComNetConfig.max_links int_size:IS_8
+WendyComNetConfig.ble_links int_size:IS_8
+WendyComNetConfig.wifi_links int_size:IS_8
+WendyComNetConfig.nan_links int_size:IS_8
+WendyComNetConfig.espnow_links int_size:IS_8
+
 # Channel numbers and active link counts fit in one byte on the firmware.
+WendyComNetConfig.espnow_channel int_size:IS_8
 WendyComNetStatus.espnow_effective_channel int_size:IS_8
 WendyComNetStatus.espnow_active_links int_size:IS_8
+
+# Desired and applied policy both carry these small radio enums.
+WendyComBleProfile packed_enum:true
+WendyComEspnowRate packed_enum:true
 
 WendyComNetTopologyPage.tenant max_size:16 fixed_length:true
 WendyComNetTopologyPage.device max_size:16 fixed_length:true

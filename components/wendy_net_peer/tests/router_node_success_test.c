@@ -19,8 +19,8 @@ esp_err_t wendy_pki_mesh_revision_next(uint64_t *);
 
 /* This fixture isolates ordinary shared routing from the independently
  * exercised public-certificate fetch/storage/verification adapters. */
-static unsigned certificate_trims;
 #ifndef WENDY_NET_REAL_CERT_RELAY_TEST
+static unsigned certificate_trims;
 int wncs_open_limits(struct wncs_store *s, size_t limit, unsigned parts, unsigned chains)
 {
     (void)limit;

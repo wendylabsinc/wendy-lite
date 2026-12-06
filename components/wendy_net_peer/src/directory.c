@@ -623,9 +623,9 @@ static int accept_manifest(struct wnd_directory *d, const void *data, size_t siz
     if (seen && m.revision < seen->revision)
         return 1;
     struct wnd_entry *e = find(d, uuid);
-    bool duplicate = seen && m.revision == seen->revision;
-    if (duplicate && memcmp(hash, seen->body_hash, 32))
-        return -1;
+    bool same_revision = seen && m.revision == seen->revision;
+    bool conflict = same_revision && memcmp(hash, seen->body_hash, 32);
+    bool duplicate = same_revision && !conflict;
     if (!e || !e->peer.spki_size)
         return duplicate ? 1 : 2;
     if (duplicate && (e->manifest.revision != m.revision || e->lease_deadline_us <= monotonic))
@@ -644,6 +644,8 @@ static int accept_manifest(struct wnd_directory *d, const void *data, size_t siz
     int64_t lease_us = (m.expires - m.issued) * 1000;
     if (lease_us > INT64_MAX / 10 || monotonic > INT64_MAX - lease_us * 10)
         return -1;
+    if (conflict)
+        return WND_CONFLICT;
 #if WN_ROUTE_HANDOFF_ENABLED
     time_t policy_base = d->route_policy_set ?
         wnrh_policy_at(d->route_policy_base, d->route_policy_monotonic, monotonic) : 0;

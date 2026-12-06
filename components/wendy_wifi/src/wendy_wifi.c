@@ -43,6 +43,10 @@ static EventGroupHandle_t s_wifi_events;
 static bool s_infra_initialized = false;
 static bool s_boot_radio_enabled = true;
 static bool s_station_started, s_espnow_started_station;  /* Protected by s_station_lock. */
+#if CONFIG_IDF_TARGET_ESP32S3
+static bool s_espnow_holds_power_save;
+static wifi_ps_type_t s_espnow_previous_power_save;
+#endif
 static atomic_bool s_connected;
 static TaskHandle_t s_services_task;
 static pthread_mutex_t s_services_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -636,12 +640,38 @@ void wendy_wifi_deinit(void)
     s_station_started = s_espnow_started_station = false;
     esp_wifi_stop();
     esp_wifi_deinit();
+#if CONFIG_IDF_TARGET_ESP32S3
+    s_espnow_holds_power_save = false;
+#endif
     pthread_mutex_unlock(&s_station_lock);
     if (s_services_task) xTaskNotifyGive(s_services_task);
     pthread_mutex_lock(&s_services_lock);
     mdns_free();
     s_mdns_initialized = s_mdns_started = false;
     pthread_mutex_unlock(&s_services_lock);
+}
+
+/* The S3 station shares the radio and TX path with ESP-NOW. Preserve the
+ * station policy across the lifetime of the associated ESP-NOW carrier.
+ * Callers hold s_station_lock while sampling or restoring the station policy. */
+static void espnow_hold_station_awake_locked(void)
+{
+#if CONFIG_IDF_TARGET_ESP32S3
+    if (s_espnow_holds_power_save)
+        return;
+    wifi_ps_type_t previous;
+    esp_err_t err = esp_wifi_get_ps(&previous);
+    if (err == ESP_OK && previous != WIFI_PS_NONE)
+        err = esp_wifi_set_ps(WIFI_PS_NONE);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "ESP-NOW could not disable station modem sleep: %s", esp_err_to_name(err));
+        return;
+    }
+    s_espnow_previous_power_save = previous;
+    s_espnow_holds_power_save = true;
+    if (previous != WIFI_PS_NONE)
+        ESP_LOGI(TAG, "station modem sleep paused for ESP-NOW");
+#endif
 }
 
 esp_err_t wendy_wifi_espnow_channel(unsigned channel)
@@ -653,6 +683,8 @@ esp_err_t wendy_wifi_espnow_channel(unsigned channel)
     esp_err_t result = esp_wifi_sta_get_ap_info(&ap);
     if (result == ESP_OK) {
         result = ap.primary == channel ? ESP_OK : ESP_ERR_WIFI_NOT_CONNECT;
+        if (result == ESP_OK)
+            espnow_hold_station_awake_locked();
     } else if (s_connect_requested && !s_reconnect_pending) {
         /* A connection attempt can scan channels. During retry backoff the
          * station is idle and ESP-NOW can select its configured channel. */
@@ -680,8 +712,10 @@ enum wendy_wifi_espnow_state wendy_wifi_espnow_state(unsigned channel)
     pthread_mutex_lock(&s_station_lock);
     wifi_ap_record_t ap;
     if (s_station_started && esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
-        if (ap.primary == channel)
+        if (ap.primary == channel) {
+            espnow_hold_station_awake_locked();
             state = WENDY_WIFI_ESPNOW_READY;
+        }
     } else if (s_station_started && s_connect_requested && !s_reconnect_pending) {
         state = WENDY_WIFI_ESPNOW_SCANNING;
     } else if (s_station_started) {
@@ -698,6 +732,18 @@ enum wendy_wifi_espnow_state wendy_wifi_espnow_state(unsigned channel)
 void wendy_wifi_espnow_release(void)
 {
     pthread_mutex_lock(&s_station_lock);
+#if CONFIG_IDF_TARGET_ESP32S3
+    if (s_espnow_holds_power_save) {
+        esp_err_t err = esp_wifi_set_ps(s_espnow_previous_power_save);
+        if (err == ESP_OK) {
+            s_espnow_holds_power_save = false;
+            if (s_espnow_previous_power_save != WIFI_PS_NONE)
+                ESP_LOGI(TAG, "station modem sleep restored after ESP-NOW");
+        } else {
+            ESP_LOGW(TAG, "ESP-NOW could not restore station modem sleep: %s", esp_err_to_name(err));
+        }
+    }
+#endif
     if (s_espnow_started_station && !s_connect_requested && esp_wifi_stop() == ESP_OK)
         s_station_started = false;
     s_espnow_started_station = false;

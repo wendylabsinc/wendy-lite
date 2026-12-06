@@ -1,6 +1,7 @@
 idf_component_register(
     SRCS
         "src/wendy_com.c"
+        "src/wendy_com_usb_mesh.c"
         "src/wendy_com_agent.c"
         "src/wendy_com_cmd.c"
         "src/wendy_com_sensor.c"

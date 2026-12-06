@@ -28,13 +28,11 @@ and reverse-path checks remain mandatory. Separate installations belonging to
 one operator have separate addresses and topology rows. Carrier retirement
 removes its link and releases its borrowed authenticated identity.
 
-The PSRAM profile allows eight total authenticated or pending mesh connections,
-shared by all roles, directions and transports. LAN may use that same total;
-BLE retains its physical channel ceiling. The existing two-MiB allocation
-ledger and serialized handshake admission still apply. Allocations are sparse;
-eight is a resource ceiling rather than a reservation. Existing saved settings
-are preserved; set `max-links` and `wifi-links` to eight to use the expanded
-ceiling on an already configured board.
+An operator attaching over Wi-Fi uses one incoming Wi-Fi connection. The PSRAM
+router has up to eight mesh connections for operators and devices together,
+including connections still opening. If the router is full, check its Wi-Fi or
+Bluetooth limit and its overall capacity with `wendy net status`.
+See [Configure participation](wendy-net.md#configure-participation) to adjust the limits.
 
 Constrained endpoints, endpoint gateways and boards without actual PSRAM do not
 accept operator router attachments. In particular, C6 remains a leaf. PSRAM

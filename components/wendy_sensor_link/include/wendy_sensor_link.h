@@ -35,7 +35,7 @@ struct wendy_sensor_link_stats {
     uint64_t queue_rejected;
 };
 
-/* Lifetime counters for channel 0 (camera) or 1 (microphone), copied under a
+/* Lifetime counters for channel 0 (camera), 1 (microphone), or 2 (XIAO VGA), copied under a
  * lock. Available before initialization, initially all zero. Capture time
  * includes failed attempts and timeouts. A frame counts as submitted and
  * completed, with its bytes, when its done reports that the transport took
