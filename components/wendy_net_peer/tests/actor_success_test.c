@@ -32,6 +32,13 @@ int main(void)
     assert(traffic.output.size == WNA_IO_BYTES);
     wna_buffer_consume(&traffic.output, 123);
     assert(wna_write(&traffic, bytes, 123) == 123 && traffic.output.size == WNA_IO_BYTES);
+    struct wna_channel partial = {0};
+    assert(wna_write(&partial, "abcdef", 6) == 6);
+    wna_buffer_consume(&partial.output, 2);
+    assert(wna_buffer_available(&partial.output) == WNA_IO_BYTES - 4);
+    assert(wna_write(&partial, "gh", 2) == 2);
+    assert(partial.output.offset == 2);
+    assert(!memcmp(partial.output.bytes + partial.output.offset, "cdefgh", 6));
     uint8_t storage[2048], payload[2048];
     memset(payload, 0x5a, sizeof payload);
     struct wna_channel extended = {.output = {.storage = storage, .capacity = sizeof storage}};

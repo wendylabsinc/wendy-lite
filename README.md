@@ -111,72 +111,214 @@ heap, and warns when Bluetooth is compiled in on a board without PSRAM.
 
 ## Supported Hardware
 
-Wendy Lite has firmware configurations for six ESP-IDF targets. ESP32-S31 is
-a preview target. The Korvo-1 profile has passed the hardware checks described
-in the [ESP32-S31 notes](#esp32-s31-notes).
+Targets:
 
-| Target | Reference board (Espressif dev kit) | Wi-Fi / BT |
-|---|---|---|
-| `esp32c5` | Espressif ESP32-C5-DevKitC | Native (2.4 / 5 GHz Wi-Fi 6 + BLE) |
-| `esp32c6` | Espressif ESP32-C6-DevKitC | Native Wi-Fi 6 + BLE |
-| `esp32c61` | Espressif ESP32-C61-DevKitC | Native Wi-Fi 6 + BLE — no WASM app support yet, see [ESP32-C61 notes](#esp32-c61-notes) |
-| `esp32p4` | None (see [ESP32-P4 notes](#esp32-p4-notes)) | Via on-board ESP32-C6 over SDIO (ESP-Hosted) |
-| `esp32s3` | None | Native Wi-Fi + BLE |
-| `esp32s31` | Generic profile or ESP32-S31-Korvo-1 V1.1 | Native Wi-Fi + BLE; native apps only, see [ESP32-S31 notes](#esp32-s31-notes) |
+- ESP32-C5
+- ESP32-C6
+- ESP32-C61
+- ESP32-P4
+- ESP32-S3
+- ESP32-S31 (preview)
 
-Each target except `esp32p4` has a generic board configuration in
-`boards/<target>_generic*.cfg` that uses 4 MB flash and leaves PSRAM disabled.
-Where WASM is supported and enabled, its pool uses the system allocator.
-ESP32-S31's generic profile assumes at least 4 MB of flash and does not configure
-board-specific peripherals. ESP32-P4 requires a board-specific overlay; see
-[ESP32-P4 notes](#esp32-p4-notes).
+Boards:
 
-Beyond the generic boards, Wendy Lite has overlays for the following boards, each with its own flash size, PSRAM, and peripherals:
+- DFRobot FireBeetle 2 ESP32-P4 (DFR1172)
+- Espressif ESP32-C5-DevKitC-1 N8R8
+- Espressif ESP32-C6-DevKitC-1 N8
+- Espressif ESP32-C6-DevKitM-1
+- Espressif ESP32-C61-DevKitC-1
+- Espressif ESP32-S3-DevKitC-1 N8
+- Espressif ESP32-S31-Function-CoreBoard-1 (preview)
+- Espressif ESP32-S31-Korvo-1 V1.1 (preview)
+- M5Stack StampS3
+- Seeed Studio XIAO ESP32S3
+- Waveshare ESP32-P4-WIFI6-Touch-LCD-4B
 
-| Board | Target | Flash | PSRAM | Notes |
-|---|---|---|---|---|
-| Waveshare ESP32-P4-WIFI6-Touch-LCD-4B | `esp32p4` | 32 MB | 32 MB | Wi-Fi/BT via on-board ESP32-C6 (SDIO/ESP-Hosted); 4″ 720×720 MIPI-DSI touch panel; WAMR pool: 24 MiB from PSRAM |
-| DFRobot FireBeetle 2 ESP32-P4 (DFR1172) | `esp32p4` | 16 MB | 32 MB | Wi-Fi/BT via on-board ESP32-C6 (SDIO/ESP-Hosted); headless; WAMR pool: 24 MiB from PSRAM |
-| Seeed Studio XIAO ESP32S3 | `esp32s3` | 8 MB | 8 MB | Native Wi-Fi/BT; native app support (OTA partition layout); bundled SensorLink camera/microphone for the Sense expansion board; no WASM app support |
-| M5Stack StampS3 | `esp32s3` | 8 MB | – | Native Wi-Fi/BT; native app support (OTA partition layout); no WASM app support |
-| Espressif ESP32-S31-Korvo-1 V1.1 | `esp32s31` | 16 MB | 16 MB | QIO flash at 80 MHz, octal PSRAM at 200 MHz; native apps; OV3660 camera and ES8389 microphones tested together over UART; preview |
-
-The targets share the same source tree. Per-target overrides live in `sdkconfig.defaults.<target>`. Running `idf.py set-target <target>` on its own selects that target's reference board; to select a specific board instead, pass its overlay argfile from `boards/` before `set-target` (e.g. `idf.py @boards/<board_cfg>.cfg set-target <target>`. See [ESP32-P4 notes](#esp32-p4-notes) below for `esp32p4`, which has no bare-target option).
-
-Guest WASM binaries are interchangeable between targets that support WASM apps.
+If your board is not in the list, configure a custom board with the chip and
+the flash size of your board. See
+[Pick a target and a board](#pick-a-target-and-a-board) for details.
 
 ## Building the Firmware
 
 ### Pick a target and a board
 
-For a generic board or the reference dev kit, just set the target:
+`tools/configure.py` configures the build. Give it the board and the features
+as `NAME=VALUE` arguments. It then:
 
-```bash
-idf.py set-target esp32c5   # Espressif ESP32-C5-DevKitC
-idf.py set-target esp32c6   # Espressif ESP32-C6-DevKitC
-idf.py set-target esp32c61  # Espressif ESP32-C61-DevKitC
-idf.py set-target esp32s3   # generic ESP32-S3 board
-```
+1. calculates the configuration from [master_config.yaml](master_config.yaml);
+2. writes `sdkconfig.defaults.wendy`, the only sdkconfig defaults file of the
+   build;
+3. checks that the active ESP-IDF has the version that the chip needs;
+4. runs `idf.py set-target <chip>` in the repository root, with
+   `-D SDKCONFIG_DEFAULTS=sdkconfig.defaults.wendy`.
 
-ESP32-S31 uses ESP-IDF 6.1 and the preview option. Start with a separate build
-directory and sdkconfig:
+`idf.py set-target` creates a new `sdkconfig`, so each run starts from a clean
+configuration. To change the board or a feature, run `tools/configure.py`
+again.
+
+Activate ESP-IDF first: 6.0.3, or 6.1 for the ESP32-S31. `tools/configure.py`
+does not select ESP-IDF, and it stops when the active version is not the
+correct one.
 
 ```sh
-idf.py --preview -B build/esp32s31 -D SDKCONFIG=build/esp32s31/sdkconfig \
-  @boards/esp32s31_generic_native.cfg set-target esp32s31
-idf.py --preview -B build/esp32s31 -D SDKCONFIG=build/esp32s31/sdkconfig build
+tools/configure.py board=esp32c6_devkit_c_1_n8 app_type=native wendy_net=true \
+  cloud_tunnel=true chain_algorithm=ecdsa_p256
+idf.py build
 ```
 
-For a specific board, select its overlay from `boards/` before `set-target`:
+#### Values
 
-```bash
-idf.py @boards/waveshare_lcd_4b.cfg          set-target esp32p4  # Waveshare ESP32-P4-WIFI6-Touch-LCD-4B (32 MB flash)
-idf.py @boards/waveshare_lcd_4b_native.cfg   set-target esp32p4  # Waveshare ESP32-P4-WIFI6-Touch-LCD-4B (32 MB flash, OTA app slots)
-idf.py @boards/dfr1172_firebeetle.cfg        set-target esp32p4  # DFRobot FireBeetle 2 ESP32-P4 (DFR1172) (16 MB flash)
-idf.py @boards/dfr1172_firebeetle_native.cfg set-target esp32p4  # DFRobot FireBeetle 2 ESP32-P4 (DFR1172) (16 MB flash, OTA app slots)
-idf.py @boards/seeed_xiao_esp32s3_native.cfg set-target esp32s3  # Seeed Studio XIAO ESP32S3 (8 MB flash, OTA app slots)
-idf.py @boards/m5_stamp_s3_native.cfg        set-target esp32s3  # M5Stack StampS3 (8 MB flash, no PSRAM, OTA app slots)
+| Name | Values | Meaning |
+|---|---|---|
+| `board` | see [Boards](#boards) | The board. It sets the chip, the flash size, the PSRAM and some features. |
+| `chip` | `esp32c5`, `esp32c6`, `esp32c61`, `esp32p4`, `esp32s3`, `esp32s31` | The target chip. Only for `board=custom`. |
+| `flash_size` | `4MiB`, `8MiB`, `16MiB`, `32MiB` | The flash size. Only for `board=custom`. |
+| `app_type` | `native`, `wasm` | Native apps, or WebAssembly apps (experimental). Always `native` on ESP32-C61 and ESP32-S31, and with `sensor_link_av=true`. |
+| `wendy_net` | `true`, `false` | [Wendy Net](docs/wendy-net.md) mesh networking. Some boards set it. |
+| `sensor_link_av` | `true`, `false` | SensorLink camera and microphone. You select it on the XIAO ESP32S3 and the FireBeetle 2. The Korvo-1 always has it. The other boards never have it. |
+| `csi_camera` | `ov5647`, `imx219` | The camera module on the MIPI-CSI connector of the FireBeetle 2. Only with `sensor_link_av=true`. |
+| `cloud_tunnel` | `true`, `false` | Control of the device through Wendy Cloud. |
+| `chain_algorithm` | `ecdsa_p256`, `ml_dsa` | The signature algorithm of the device certificate chain: ECDSA P-256 (classical) or ML-DSA (post-quantum). On a board without PSRAM, `ml_dsa` gives a warning. |
+
+Give each value that the board does not set. There are no default values. The
+firmware stores the values that you give (`CONFIG_WENDY_BUILD_PROFILE`), and
+the device reports them to the Wendy CLI.
+
+#### Boards
+
+| `board=` | Board | Chip | Flash | PSRAM |
+|---|---|---|---|---|
+| `esp32c5_devkit_c_1_n8r8` | Espressif ESP32-C5-DevKitC-1 N8R8 | `esp32c5` | 8 MB | 8 MB |
+| `esp32c6_devkit_c_1_n8` | Espressif ESP32-C6-DevKitC-1 N8 | `esp32c6` | 8 MB | – |
+| `esp32c6_devkit_m_1` | Espressif ESP32-C6-DevKitM-1 | `esp32c6` | 4 MB | – |
+| `esp32c61_devkit_c_1` | Espressif ESP32-C61-DevKitC-1 | `esp32c61` | 4 MB | – |
+| `esp32s3_devkit_c_1_n8` | Espressif ESP32-S3-DevKitC-1 N8 | `esp32s3` | 8 MB | – |
+| `seeed_xiao` | Seeed Studio XIAO ESP32S3 | `esp32s3` | 8 MB | 8 MB |
+| `m5_stamp_s3` | M5Stack StampS3 | `esp32s3` | 8 MB | – |
+| `dfr1172_firebeetle_2` | DFRobot FireBeetle 2 ESP32-P4 (DFR1172) | `esp32p4` | 16 MB | 32 MB |
+| `waveshare_esp32p4_lcd_4b` | Waveshare ESP32-P4-WIFI6-Touch-LCD-4B | `esp32p4` | 32 MB | 32 MB |
+| `esp32s31_korvo_1` | Espressif ESP32-S31-Korvo-1 V1.1 (preview) | `esp32s31` | 16 MB | 16 MB |
+| `esp32s31_function_coreboard_1` | Espressif ESP32-S31-Function-CoreBoard-1 (preview) | `esp32s31` | 16 MB | 16 MB |
+| `custom` | Another board: give `chip` and `flash_size` | | | – |
+
+For now, you cannot give the PSRAM of a `custom` board: the build uses no
+PSRAM.
+
+More examples:
+
+```sh
+# Seeed Studio XIAO ESP32S3 with the SensorLink camera and microphone
+tools/configure.py board=seeed_xiao wendy_net=true sensor_link_av=true \
+  cloud_tunnel=true chain_algorithm=ml_dsa
+
+# DFRobot FireBeetle 2 ESP32-P4 with an OV5647 camera module
+tools/configure.py board=dfr1172_firebeetle_2 sensor_link_av=true \
+  csi_camera=ov5647 cloud_tunnel=true chain_algorithm=ml_dsa
+
+# Waveshare ESP32-P4-WIFI6-Touch-LCD-4B with WASM apps
+tools/configure.py board=waveshare_esp32p4_lcd_4b app_type=wasm \
+  cloud_tunnel=true chain_algorithm=ml_dsa
+
+# Any ESP32-S3 board with 4 MB flash
+tools/configure.py board=custom chip=esp32s3 flash_size=4MiB app_type=native \
+  cloud_tunnel=true chain_algorithm=ecdsa_p256
 ```
+
+For the ESP32-S31 (ESP-IDF 6.1), `tools/configure.py` adds `--preview` to
+`set-target`. Add `--preview` to the next `idf.py` commands too, as CI does:
+
+```sh
+tools/configure.py board=esp32s31_korvo_1 wendy_net=true cloud_tunnel=true \
+  chain_algorithm=ml_dsa
+idf.py --preview build
+```
+
+#### Values file
+
+You can also put the values in a YAML file, one `name: value` per line:
+
+```yaml
+# my_board.yaml
+board: seeed_xiao
+app_type: native
+wendy_net: true
+sensor_link_av: false
+cloud_tunnel: true
+chain_algorithm: ml_dsa
+```
+
+```sh
+tools/configure.py --values my_board.yaml
+tools/configure.py --values my_board.yaml cloud_tunnel=false
+```
+
+A `NAME=VALUE` argument replaces the value of the file. `NAME=` removes it.
+
+#### Errors and warnings
+
+`tools/configure.py` prints the rules and the calculated values. It stops with
+`error: ...` and does not run `idf.py` when:
+
+- a value is missing. The `Missing values` list gives each value that the build
+  still needs. For example, `tools/configure.py board=seeed_xiao` alone lists
+  `cloud_tunnel`, `chain_algorithm`, `wendy_net`, `sensor_link_av` and
+  `app_type`.
+- a value is not the value that the board sets. For example,
+  `board=m5_stamp_s3 wendy_net=true` gives `error: conflict on wendy_net`: the
+  StampS3 has no Wendy Net.
+- the combination is not allowed. For example, the FireBeetle 2 with
+  `sensor_link_av=true` needs a camera module: `csi_camera=none` is not
+  allowed.
+- ESP-IDF is not active, or its version is not the version of the chip.
+
+A warning does not stop the build. For example, `chain_algorithm=ml_dsa` on a
+board without PSRAM prints `warning: This device does not have enough RAM to
+manage ML-DSA certificates correctly. ...`. The warnings show again after the
+`idf.py` output.
+
+#### Related tools
+
+- `tools/configurator/solve.py` takes the same arguments. It only writes
+  `sdkconfig.defaults.wendy` and needs no ESP-IDF. Use it to check a
+  combination (`-o <file>` writes another file).
+- `tools/configurator/all_combinations.py` lists all the allowed combinations.
+- [docs/configurator.md](docs/configurator.md) tells how the configurator works,
+  and how to build a native app with `tools/configure.py --app`
+  ([Native apps without the Wendy CLI](docs/configurator.md#native-apps-without-the-wendy-cli)).
+
+#### Old board overlays
+
+The `boards/*.cfg` argfiles still work
+(`idf.py @boards/<name>.cfg set-target <chip>`). They read
+`sdkconfig.defaults`, `sdkconfig.defaults.<chip>` and the board overlays, not
+`master_config.yaml`. The firmware catalog builds still use them.
+
+Each overlay has a `tools/configure.py` command that gives the same
+`sdkconfig`.
+[tools/configurator/conf_migration.yaml](tools/configurator/conf_migration.yaml)
+lists them, and the
+[conf-migration workflow](.github/workflows/conf-migration.yml) checks them:
+
+| Old overlay | `tools/configure.py` arguments |
+|---|---|
+| `esp32c5_generic` | `board=custom chip=esp32c5 flash_size=4MiB app_type=wasm cloud_tunnel=true chain_algorithm=ecdsa_p256` |
+| `esp32c5_generic_native` | `board=custom chip=esp32c5 flash_size=4MiB app_type=native cloud_tunnel=true chain_algorithm=ecdsa_p256` |
+| `esp32c5_net_psram` | `board=esp32c5_devkit_c_1_n8r8 app_type=wasm wendy_net=true cloud_tunnel=true chain_algorithm=ml_dsa` |
+| `esp32c6_generic` | `board=esp32c6_devkit_m_1 app_type=wasm cloud_tunnel=true chain_algorithm=ecdsa_p256` |
+| `esp32c6_generic_native` | `board=esp32c6_devkit_m_1 app_type=native cloud_tunnel=true chain_algorithm=ecdsa_p256` |
+| `esp32c6_net` (1) | `board=esp32c6_devkit_c_1_n8 app_type=wasm wendy_net=true cloud_tunnel=false chain_algorithm=ecdsa_p256` |
+| `esp32c61_generic_native` | `board=esp32c61_devkit_c_1 cloud_tunnel=true chain_algorithm=ecdsa_p256` |
+| `esp32s3_generic` | `board=custom chip=esp32s3 flash_size=4MiB app_type=wasm cloud_tunnel=true chain_algorithm=ecdsa_p256` |
+| `esp32s3_generic_native` | `board=custom chip=esp32s3 flash_size=4MiB app_type=native cloud_tunnel=true chain_algorithm=ecdsa_p256` |
+| `seeed_xiao_esp32s3_native` (2) | `board=seeed_xiao wendy_net=true sensor_link_av=true cloud_tunnel=true chain_algorithm=ml_dsa` |
+| `m5_stamp_s3_native` | `board=m5_stamp_s3 app_type=native cloud_tunnel=true chain_algorithm=ecdsa_p256` |
+| `esp32s31_generic_native` | `board=custom chip=esp32s31 flash_size=4MiB app_type=native cloud_tunnel=true chain_algorithm=ecdsa_p256` |
+| `esp32s31_korvo_1_native` (2) | `board=esp32s31_korvo_1 wendy_net=true cloud_tunnel=true chain_algorithm=ml_dsa` |
+| `dfr1172_firebeetle` | `board=dfr1172_firebeetle_2 app_type=wasm sensor_link_av=false cloud_tunnel=true chain_algorithm=ml_dsa` |
+| `dfr1172_firebeetle_native` | `board=dfr1172_firebeetle_2 app_type=native sensor_link_av=false cloud_tunnel=true chain_algorithm=ml_dsa` |
+| `dfr1172_firebeetle_camera` | `board=dfr1172_firebeetle_2 sensor_link_av=true csi_camera=ov5647 cloud_tunnel=true chain_algorithm=ml_dsa` |
+| `waveshare_lcd_4b` | `board=waveshare_esp32p4_lcd_4b app_type=wasm cloud_tunnel=true chain_algorithm=ml_dsa` |
+| `waveshare_lcd_4b_native` | `board=waveshare_esp32p4_lcd_4b app_type=native cloud_tunnel=true chain_algorithm=ml_dsa` |
 
 ### Build, flash, monitor
 
@@ -186,14 +328,29 @@ idf.py flash
 idf.py monitor
 ```
 
-### Seeed XIAO ESP32S3 SensorLink
+On the ESP32-S31, add `--preview` after `idf.py`, as in the
+[ESP32-S31 notes](#esp32-s31-notes).
 
-The `seeed_xiao_esp32s3_native` board overlay and released
-`esp32s3_seeed_xiao_native` firmware bundle SensorLink support for the XIAO
-ESP32S3 Sense expansion board. Channel 0 streams MJPEG at the detected sensor’s maximum driver-supported resolution. Channel 1
+## SensorLink
+
+The Seeed Studio XIAO ESP32S3 Sense board streams its camera and its
+microphone over SensorLink. Channel 0 streams MJPEG at the detected sensor's
+maximum supported resolution, or at 640×480 if startup at maximum resolution
+fails. When channel 0 offers a higher resolution, channel 2 offers 640×480 on
+the same input. Both camera modes report the stock lens's estimated horizontal
+field of view when known. Channel 1
 streams signed 16-bit little-endian PCM audio at 16 kHz, mono, in chunks of
 20 ms or more. The two are separate inputs and can stream at the same time,
 to one client or to two.
+
+To build the firmware with SensorLink, select the XIAO with
+`sensor_link_av=true` (see [Pick a target and a board](#pick-a-target-and-a-board)):
+
+```sh
+tools/configure.py board=seeed_xiao wendy_net=true sensor_link_av=true \
+  cloud_tunnel=true chain_algorithm=ml_dsa
+idf.py build
+```
 
 After enrolling the device, use a Wendy CLI with SensorLink camera/audio support:
 
@@ -206,20 +363,19 @@ wendy device audio listen --device wendy-lite:<device-hostname>.local --id 1
 USB also works with `--device wendy-lite:/dev/cu.usbmodem101`, using your board's
 serial port. Streaming stops on unsubscribe or disconnect. Sensors that fail to
 initialize are omitted from the manifest, and device management still starts.
-The PDM microphone has no presence detection, so a board without the Sense
-expansion can still advertise its audio channel without producing useful audio.
+The PDM microphone has no presence detection, so a XIAO ESP32S3 without the
+Sense expansion board can still advertise its audio channel without producing
+useful audio.
 
 Camera initialization runs before networking to reserve contiguous DMA memory.
-JPEG buffers use PSRAM with direct PSRAM DMA disabled. The board overlay also
-reserves 96 KiB of internal RAM for stacks and DMA and limits Wi-Fi buffers to
-match the native SensorLink app. The Korvo-1 overlay has its own SensorLink backend;
-other board overlays leave SensorLink disabled.
-Configure a fresh build to apply these defaults, as described above.
+JPEG buffers use PSRAM with direct PSRAM DMA disabled. The XIAO configuration
+also reserves 96 KiB of internal RAM for stacks and DMA and limits the Wi-Fi
+buffers.
 
-`wendy_core_init()` starts SensorLink, so a native app also keeps the camera and
-microphone. Put `CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3=y` and the board's PSRAM
-and memory settings above in the app's `sdkconfig.defaults`. An app that drives
-the camera or microphone itself leaves this option off (the default).
+The ESP32-S31-Korvo-1 has its own SensorLink backend, see
+[ESP32-S31-Korvo-1 V1.1](#esp32-s31-korvo-1-v11).
+
+## Target/Board specific notes
 
 ### ESP32-C61 notes
 
@@ -264,6 +420,9 @@ Use the generated `build/esp32s31/flash_args` if flashing individual images with
 esptool. S31's bootloader starts at `0x2000`; do not reuse another target's offsets.
 
 #### ESP32-S31-Korvo-1 V1.1
+
+The Korvo-1 profile has passed the hardware checks described at the end of
+this section.
 
 The `esp32s31_korvo_1_native` profile uses the
 [Korvo-1 V1.1 board's 16 MB flash and 16 MB PSRAM](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s31/esp32-s31-korvo-1/user_guide.html).
@@ -424,29 +583,9 @@ profile's tested scope.
 
 The P4 build assumes the on-board co-processor is an ESP32-C6 wired the same way as Espressif's ESP32-P4-Function-EV-Board (SDIO 4-bit on GPIO14-19 plus reset on GPIO54). This is the official Espressif reference layout that the currently supported boards copy verbatim.
 
-#### Picking a P4 board
-
-P4 boards differ in flash size and partition layout, so the build selects a board-specific overlay from `boards/`. The overlay is chosen with an `idf.py` argfile passed *before* `set-target`:
-
-```bash
-# Waveshare ESP32-P4-WIFI6-Touch-LCD-4B (32 MB flash, 4" 720x720 MIPI-DSI panel)
-idf.py @boards/waveshare_lcd_4b.cfg set-target esp32p4
-
-# Same board, native apps only (no WASM, two OTA app slots)
-idf.py @boards/waveshare_lcd_4b_native.cfg set-target esp32p4
-
-# DFRobot DFR1172 FireBeetle 2 ESP32-P4 (16 MB flash, headless)
-idf.py @boards/dfr1172_firebeetle.cfg set-target esp32p4
-
-# Same board, native apps only (no WASM, two OTA app slots)
-idf.py @boards/dfr1172_firebeetle_native.cfg set-target esp32p4
-```
-
 All P4 profiles compile Wendy Net Wi-Fi and BLE carriers and use the
 multi-carrier router profile with a 2 MiB mesh allocation ceiling in PSRAM.
-The catalog's `dfr1172_firebeetle_native` and `waveshare_lcd_4b_native` board
-configurations use native OTA app slots and do not include WASM. Start with a
-fresh sdkconfig to pick up the mesh defaults, then
+Start with a fresh sdkconfig to pick up the mesh defaults, then
 [enroll and enable the carriers](docs/wendy-net.md).
 
 #### Other P4 boards
@@ -455,362 +594,9 @@ For a new board, copy one of the files in `boards/` (the `.defaults` overlay, it
 
 ## Writing WASM Apps
 
-Every Wendy app is a `.wasm` guest. Wendy resolves host imports from the `"wendy"` module, loads the guest into WAMR, and starts it using the entrypoint model produced by your toolchain. C, Rust, WAT, and older Swift guests usually export `_start()`. New Swift guests should prefer `@main` on a type that conforms to `WendyLiteApp`.
-
-Pick your language below.
-
-### Swift
-
-Wendy Lite ships a **WendyLite** SwiftPM library. Add it as a dependency and `import WendyLite`.
-
-**Requirements:**
-
-- Install `swiftly` from [swift.org/install](https://www.swift.org/install/)
-- Install and select Swift 6.3.1:
-
-```bash
-swiftly install 6.3.1
-swiftly use 6.3.1
-```
-
-- Install the Swift SDKs for WebAssembly: [Getting Started with Swift SDKs for WebAssembly](https://www.swift.org/documentation/articles/wasm-getting-started.html)
-
-```bash
-swift sdk install https://download.swift.org/swift-6.3.1-release/wasm-sdk/swift-6.3.1-RELEASE/swift-6.3.1-RELEASE_wasm.artifactbundle.tar.gz --checksum bd47baa20771f366d8beed7970afaa30742b2210097afd15f85427226d8f4cf2
-```
-
-- Verify the installed SDK IDs with `swift sdk list`. Wendy Lite uses the Embedded Swift SDK, typically `swift-6.3.1-RELEASE_wasm-embedded`
-
-**1. Create your app package:**
-
-```
-mkdir MyApp && cd MyApp
-```
-
-```swift
-// Package.swift
-// swift-tools-version: 6.3
-import PackageDescription
-
-let package = Package(
-    name: "MyApp",
-    dependencies: [
-        .package(url: "https://github.com/wendylabsinc/wendy-lite.git", branch: "main"),
-    ],
-    targets: [
-        .executableTarget(
-            name: "MyApp",
-            dependencies: [
-                .product(name: "WendyLite", package: "wendy-lite"),
-            ],
-            swiftSettings: [
-                .enableExperimentalFeature("Embedded"),
-                .unsafeFlags(["-wmo"]),
-            ],
-            linkerSettings: [
-                .unsafeFlags([
-                    "-Xlinker", "--allow-undefined",
-                    "-Xlinker", "--initial-memory=65536",
-                    "-Xlinker", "--table-base=1",
-                    "-Xlinker", "--strip-all",
-                    "-Xlinker", "--export=malloc",
-                    "-Xlinker", "--export=free",
-                    "-Xlinker", "--export=wendy_handle_callback",
-                    "-Xlinker", "-z", "-Xlinker", "stack-size=8192",
-                ]),
-            ]
-        )
-    ]
-)
-```
-
-**2. Write your app:**
-
-```swift
-// Sources/MyApp/AppMain.swift
-@_spi(ExperimentalCustomExecutors)
-import WendyLite
-
-// Opt into the executor optimized for Wendy Lite
-typealias DefaultExecutorFactory = WendyExecutorFactory
-
-@main
-struct MyApp: WendyLiteApp {
-    let clock = WendyClock()
-    var isOn = false
-
-    mutating func setup() async {
-        GPIO.configure(pin: 8, mode: .output)
-    }
-
-    mutating func loop() async {
-        GPIO.write(pin: 8, level: isOn ? 1 : 0)
-        isOn.toggle()
-        try? await clock.sleep(for: .milliseconds(500))
-    }
-}
-```
-
-The `@_spi(ExperimentalCustomExecutors)` import and `DefaultExecutorFactory` typealias install a cooperative executor that minimizes your app's I/O latency in the WASM environment. This relies on Swift features that are currently unstable but it is recommended for improved performance.
-
-**3. Build:**
-
-```bash
-swiftly run +6.3.1 swift build \
-    --swift-sdk swift-6.3.1-RELEASE_wasm-embedded \
-    --triple wasm32-unknown-wasip1 \
-    -c release
-```
-
-Put one-time startup work in `setup()` and steady-state behavior in `loop()`. Use `WendyClock` instead of `Task.sleep()`, which is unavailable in Embedded Swift.
-
-The `WendyLite` module provides Swift-idiomatic APIs for every subsystem:
-
-| Namespace | Functions |
-|-----------|-----------|
-| `GPIO` | `configure`, `read`, `write`, `setPWM`, `analogRead`, `setInterrupt`, `clearInterrupt` |
-| `I2C` | `initialize`, `scan`, `read`, `write`, `writeRead` |
-| `SPI` | `open`, `close`, `transfer` |
-| `UART` | `open`, `close`, `read`, `write`, `available`, `flush`, `setOnReceive` |
-| `RMT` | `configure`, `transmit`, `release` |
-| `NeoPixel` | `initialize`, `set`, `clear` |
-| `Timer` | `delayMs`, `millis`, `setTimeout`, `setInterval`, `cancel` |
-| `System` | `uptimeMs`, `reboot`, `firmwareVersion`, `deviceId`, `serialNumber`, `sleepMs`, `yield` |
-| `Console` | `print` |
-| `Storage` | `get`, `set`, `delete`, `exists` |
-| `BLE` | `initialize`, `startAdvertising`, `stopAdvertising`, `startScan`, `stopScan`, `connect`, `disconnect` |
-| `GATTS` | `addService`, `addCharacteristic`, `setValue`, `notify`, `onWrite` |
-| `GATTC` | `discover`, `read`, `write` |
-| `WiFi` | `connect`, `disconnect`, `status`, `getIP`, `rssi`, `startAP`, `stopAP` |
-| `Net` | `socket`, `connect`, `bind`, `listen`, `accept`, `send`, `recv`, `close` |
-| `DNS` | `resolve` |
-| `TLS` | `connect`, `send`, `recv`, `close` |
-| `OTel` | `log`, `counterAdd`, `gaugeSet`, `histogramRecord`, `spanStart`, `spanSetAttribute`, `spanSetStatus`, `spanEnd` |
-| `USB` | `cdcWrite`, `cdcRead`, `hidSendReport` |
-
-Type-safe enums: `GPIOMode`, `GPIOPull`, `GPIOInterruptEdge`, `SocketDomain`, `SocketType`, `OTelLogLevel`.
-
-`System.deviceId` (`sys_device_id`) returns the device's one id: the UUID it was
-enrolled with, which is also its cloud asset id. It needs a 37-byte buffer and
-writes an empty string while the board is unenrolled, so apps must handle an
-empty id. `System.serialNumber` (`sys_serial_number`, 13-byte buffer) returns
-the hardware id (factory MAC) for apps that need a stable hardware identity.
-Firmware before WDY-3919 returned the hardware id from `sys_device_id`.
-
-The raw C functions are also available through the re-exported `CWendyLite` module.
-
----
-
-### Rust
-
-Wendy Lite ships a **wendy-lite** Rust crate (`#![no_std]`). Add it as a dependency and use the safe wrapper modules.
-
-**Requirements:** Rust toolchain with `wasm32-unknown-unknown` target
-
-```bash
-rustup target add wasm32-unknown-unknown
-```
-
-**1. Create your app:**
-
-```bash
-cargo init --lib my_app && cd my_app
-```
-
-**2. Configure `Cargo.toml`:**
-
-```toml
-[package]
-name = "my_app"
-version = "0.1.0"
-edition = "2021"
-
-[lib]
-crate-type = ["cdylib"]
-
-[dependencies]
-wendy-lite = { git = "https://github.com/wendylabsinc/wendy-lite.git" }
-
-[profile.release]
-opt-level = "z"
-lto = true
-strip = true
-panic = "abort"
-```
-
-**3. Add `.cargo/config.toml`:**
-
-```toml
-[build]
-target = "wasm32-unknown-unknown"
-
-[target.wasm32-unknown-unknown]
-rustflags = ["-C", "link-args=--allow-undefined --initial-memory=131072 -z stack-size=8192"]
-```
-
-**4. Write your app:**
-
-```rust
-// src/lib.rs
-#![no_std]
-
-use wendy_lite::{gpio, sys};
-
-#[panic_handler]
-fn panic(_: &core::panic::PanicInfo) -> ! { loop {} }
-
-#[no_mangle]
-pub extern "C" fn _start() {
-    gpio::configure(8, gpio::Mode::Output, gpio::Pull::None);
-
-    loop {
-        gpio::write(8, 1);
-        sys::sleep_ms(500);
-        gpio::write(8, 0);
-        sys::sleep_ms(500);
-    }
-}
-```
-
-**5. Build:**
-
-```bash
-cargo build --release
-# Output: target/wasm32-unknown-unknown/release/my_app.wasm
-```
-
-Available modules: `gpio`, `i2c`, `spi`, `uart`, `rmt`, `neopixel`, `timer`, `sys`, `console`, `storage`, `ble` (with `ble::gatts`, `ble::gattc`), `wifi`, `net`, `dns`, `tls`, `otel`, `usb`.
-
-The Rust API uses slices where possible — `i2c::write(bus, addr, &data)` instead of raw pointer + length.
-
----
-
-### C / C++
-
-Include the `wendy.h` header. It declares all host-imported functions with the correct WASM import attributes.
-
-**Requirements:** clang with `wasm32` target (LLVM/clang 15+)
-
-**1. Write your app:**
-
-```c
-// blink.c
-#include "wendy.h"
-
-void _start(void) {
-    gpio_configure(8, WENDY_GPIO_OUTPUT, WENDY_GPIO_PULL_NONE);
-
-    for (;;) {
-        gpio_write(8, 1);
-        timer_delay_ms(500);
-        gpio_write(8, 0);
-        timer_delay_ms(500);
-    }
-}
-```
-
-**2. Build:**
-
-```bash
-clang --target=wasm32 -O2 -nostdlib \
-    -I path/to/wendy-lite/wasm_apps/include \
-    -Wl,--no-entry -Wl,--export=_start -Wl,--allow-undefined \
-    -o blink.wasm blink.c
-```
-
-The header is at `wasm_apps/include/wendy.h`. Constants use the `WENDY_` prefix (e.g., `WENDY_GPIO_OUTPUT`, `WENDY_AF_INET`, `WENDY_OTEL_INFO`).
-
----
-
-### AssemblyScript
-
-Declare the host functions with `@external("wendy", "...")` and export `_start`.
-
-```typescript
-// assembly/index.ts
-@external("wendy", "gpio_configure")
-declare function gpio_configure(pin: i32, mode: i32, pull: i32): i32;
-
-@external("wendy", "gpio_write")
-declare function gpio_write(pin: i32, level: i32): i32;
-
-@external("wendy", "sys_sleep_ms")
-declare function sys_sleep_ms(ms: i32): void;
-
-export function _start(): void {
-    gpio_configure(8, 1, 0);
-    while (true) {
-        gpio_write(8, 1);
-        sys_sleep_ms(500);
-        gpio_write(8, 0);
-        sys_sleep_ms(500);
-    }
-}
-```
-
-Build with `npm run build` (requires `assemblyscript`).
-
----
-
-## Deploying to Device
-
-Once you have a `.wasm` binary, convert it to a C header and rebuild the firmware:
-
-```bash
-# Convert and rebuild (Swift example)
-./wasm_apps/build.sh swift_blink
-
-# Or manually:
-./wasm_apps/wasm2header.sh my_app.wasm main/demo_wasm.h
-idf.py build
-```
-
-## Async Callbacks
-
-Some APIs accept a `handler_id` parameter for async events (GPIO interrupts, timers, BLE events).
-
-For Swift apps built with `WendyLite`, conform your `@main` type to `WendyLiteApp`. Wendy Lite exports `wendy_handle_callback` for you and pumps callbacks in the background so `WendyClock.sleep` and other async APIs can resume without manual `System.yield()` calls.
-
-Low-level C and Rust guests still receive callbacks by exporting a handler function and periodically yielding:
-
-```c
-// C
-void wendy_handle_callback(int handler_id, int arg0, int arg1, int arg2) {
-    // Dispatched when you call sys_yield()
-}
-```
-
-```rust
-// Rust
-#[no_mangle]
-pub extern "C" fn wendy_handle_callback(handler_id: i32, arg0: i32, arg1: i32, arg2: i32) {
-    // Dispatched when you call sys::yield_now()
-}
-```
-
-For manual guests, callbacks are dispatched when your app calls `sys_yield()` / `sys::yield_now()`.
-
-## API Reference
-
-The full list of host functions is defined in [`wasm_apps/include/wendy.h`](wasm_apps/include/wendy.h). It covers:
-
-- **GPIO** — digital I/O, PWM, analog read, interrupts
-- **I2C** — bus init, scan, read, write, write-then-read
-- **SPI** — open, close, bidirectional transfer
-- **UART** — open, close, read, write, flush, receive callbacks
-- **RMT** — timing-buffer transmit (for LED protocols, IR, etc.)
-- **NeoPixel** — WS2812 high-level API
-- **Timer** — delay, millis, timeout, interval
-- **System** — uptime, reboot, sleep, yield, firmware version, device ID
-- **Console** — print output
-- **Storage** — NVS key-value get/set/delete/exists
-- **BLE** — advertising, scanning, connect, GATT server + client
-- **WiFi** — station connect/disconnect, AP mode, RSSI
-- **Sockets** — TCP/UDP socket, connect, bind, listen, accept, send, recv
-- **DNS** — hostname resolution
-- **TLS** — encrypted connect, send, recv
-- **OpenTelemetry** — structured logging, counters, gauges, histograms, tracing spans
-- **USB** — CDC read/write, HID reports
+WASM apps can be written in Swift, Rust, C / C++ and AssemblyScript. See
+[WASM apps](docs/wasm_apps.md) to write, build and deploy them, and for the
+async callbacks and the API reference.
 
 ## Cloud enrollment
 
@@ -820,10 +606,10 @@ Cloud connections use the [TLS handoff and reconnect loop](docs/cloud-relay.md).
 
 The release catalog also offers **esp32c5_net_psram** (8 MiB flash, 8 MiB quad
 PSRAM) and **esp32c6_net** (8 MiB flash) with Wendy Net and WASM compiled in.
-Mesh remains off until enabled over WendyCom. C5 permits a 5 MiB guest and up to
-three carriers per transport; C6 permits a 64 KiB guest and one selected BLE or
-Wi-Fi carrier. See [Wendy Net configuration](docs/wendy-net.md) for enable/disable
-commands, connection limits and hardware requirements.
+Wendy Net is enabled by default on these profiles. C5 supports a 5 MiB guest
+and can relay traffic between several peers. C6 supports a 64 KiB guest and
+connects to one peer at a time. See [Wendy Net configuration](docs/wendy-net.md)
+for setup and board limits.
 
 See [Bluetooth radio settings](docs/bluetooth-radio.md) to select a mesh BLE
 profile or configure device-wide transmit power on ESP32-C5/C6.

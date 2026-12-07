@@ -103,7 +103,10 @@ int main(int argc, char **argv)
     assert(argc == 9 || argc == 11);
     bool leaf_server = !strcmp(argv[8], "leaf-server");
     assert(leaf_server == (argc == 11));
-    bool server = leaf_server || !strcmp(argv[8], "server") || !strcmp(argv[8], "pair-server");
+    bool pair_classical = !strncmp(argv[8], "classical-", 10);
+    bool reject_downgrade = !strncmp(argv[8], "reject-", 7);
+    bool server = leaf_server || !strcmp(argv[8], "server") || !strcmp(argv[8], "pair-server") ||
+                  !strcmp(argv[8], "classical-server") || !strcmp(argv[8], "reject-server");
     signal(SIGPIPE, SIG_IGN);
     assert(!mbedtls_platform_set_calloc_free(wendy_net_memory_scoped_calloc,
                                            wendy_net_memory_scoped_free));
@@ -118,7 +121,7 @@ int main(int argc, char **argv)
     assert(wendy_net_memory_open(&memory, 1024 * 1024, true));
     wendy_net_memory_scope_t previous =
         wendy_net_memory_scope_enter(&memory, WENDY_NET_MEMORY_EXTERNAL);
-    for (unsigned round = 0; round < 6u; round++) {
+    for (unsigned round = 0; round < (reject_downgrade ? 3u : 6u); round++) {
         if (round == 2) wendy_pki_net_forget_sessions();
         int fd = socket(AF_INET, SOCK_STREAM, 0);
         assert(fd >= 0);
@@ -155,6 +158,10 @@ int main(int argc, char **argv)
         assert(!pki_tls_net_begin(&stream, server, argv[5], argv[6], &owned,
                                   (struct wendy_conf_span){roots, root_size}, application, &c));
         assert(!!c->resumption == ble);
+        if (pair_classical) {
+            static const uint16_t classical_groups[] = { MBEDTLS_SSL_IANA_TLS_GROUP_X25519, 0 };
+            mbedtls_ssl_conf_groups(&c->config, classical_groups);
+        }
         int result = 1;
         int64_t deadline = esp_timer_get_time() + INT64_C(10000000);
         while (result && esp_timer_get_time() < deadline) {
@@ -163,12 +170,26 @@ int main(int argc, char **argv)
                 assert(io_wait(&fd, result == -3, deadline) > 0);
                 result = 1;
             } else if (result < 0) {
+                if (reject_downgrade && round)
+                    break;
                 fprintf(stderr, "handshake failed round=%u state=%d\n",round,c->ssl.MBEDTLS_PRIVATE(state));
                 abort();
             }
         }
-        assert(!result);
+        bool classical = leaf_server || pair_classical || (reject_downgrade && round);
+        assert(c->ssl.MBEDTLS_PRIVATE(wendy_tls13_group) ==
+               (classical ? MBEDTLS_SSL_IANA_TLS_GROUP_X25519 : MBEDTLS_SSL_IANA_TLS_GROUP_X25519MLKEM768));
         assert(!!c->ssl.MBEDTLS_PRIVATE(wendy_tls13_resumed) == (round % 2 == 1));
+        if (reject_downgrade && round) {
+            assert(result == -1 && c->ssl.MBEDTLS_PRIVATE(state) == MBEDTLS_SSL_HANDSHAKE_OVER);
+            assert(!c->local_classical_lite && !c->peer_classical_lite);
+            wendy_pki_close(c);
+            close(fd);
+            continue;
+        }
+        assert(!result);
+        assert(c->local_classical_lite == (pair_classical && !server));
+        assert(c->peer_classical_lite == (leaf_server || (pair_classical && server)));
         assert(!strcmp(c->mesh_peer, argv[7]));
         if (!application) {
             struct wendy_pki_mesh_peer peer;

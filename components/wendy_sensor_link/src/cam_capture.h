@@ -3,6 +3,7 @@
 /* Owns the board's camera driver for SensorLink streaming. */
 
 #include <stddef.h>
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "esp_err.h"
@@ -10,7 +11,15 @@
 #include "sdkconfig.h"
 #endif
 
-#if CONFIG_WENDY_SENSOR_LINK_MOSAICO
+#if CONFIG_WENDY_SENSOR_LINK_FIREBEETLE_P4
+#if CONFIG_WENDY_FIREBEETLE_CAMERA_IMX219
+#define CAM_FRAME_WIDTH 1632
+#define CAM_FRAME_HEIGHT 1232
+#else
+#define CAM_FRAME_WIDTH 800
+#define CAM_FRAME_HEIGHT 640
+#endif
+#elif CONFIG_WENDY_SENSOR_LINK_MOSAICO
 #define CAM_FRAME_WIDTH 1280
 #define CAM_FRAME_HEIGHT 720
 #elif CONFIG_WENDY_SENSOR_LINK_ESP32S31_KORVO_1
@@ -25,24 +34,30 @@
 extern "C" {
 #endif
 
-#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
-struct cam_capture_profile {
-    uint32_t width, height;
-    float horizontal_fov;
-};
-// Valid after successful camera initialization.
-struct cam_capture_profile cam_capture_profile(void);
-#endif
-
 /* Initializes the board's camera driver and JPEG output. Returns ESP_OK if
  * the driver is already up, so every consumer module can call it. */
 esp_err_t cam_capture_init(void);
+
+/* Dimensions of the primary stream, selected at initialization. */
+#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
+void cam_capture_primary_dimensions(uint32_t *width, uint32_t *height);
+/* Stock lens estimate for the detected sensor. Zero means unknown. */
+float cam_capture_nominal_horizontal_fov_deg(void);
+/* Call after the preceding stream has returned all JPEG buffers. */
+esp_err_t cam_capture_select_mode(bool vga);
+#else
+static inline void cam_capture_primary_dimensions(uint32_t *width, uint32_t *height)
+{
+    *width = CAM_FRAME_WIDTH;
+    *height = CAM_FRAME_HEIGHT;
+}
+#endif
 
 /* Releases the driver after startup fails. Only call before streaming. */
 void cam_capture_deinit(void);
 
 /* S31 boards reserve buffers at startup and only capture while subscribed. */
-#if CONFIG_WENDY_SENSOR_LINK_ESP32S31_KORVO_1 || CONFIG_WENDY_SENSOR_LINK_MOSAICO
+#if CONFIG_WENDY_SENSOR_LINK_ESP32S31_KORVO_1 || CONFIG_WENDY_SENSOR_LINK_MOSAICO || CONFIG_WENDY_SENSOR_LINK_FIREBEETLE_P4
 esp_err_t cam_capture_start(void);
 void cam_capture_stop(void);
 #endif

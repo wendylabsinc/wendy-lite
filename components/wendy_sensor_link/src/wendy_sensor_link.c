@@ -14,39 +14,44 @@ static const char *TAG = "wendy_sensor_link";
 static bool s_camera_ready;
 static bool s_microphone_ready;
 static bool s_initialized;
+#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
+static bool s_vga_ready;
+#endif
+
+static struct wcom_sensor_descriptor video_descriptor(uint32_t channel, const char *name,
+                                                       uint32_t width, uint32_t height)
+{
+    return (struct wcom_sensor_descriptor){
+        .channel_id = channel,
+        .input_id = CAM_CHANNEL_PRIMARY,
+        .name = name,
+        .format_kind = WCOM_SENSOR_FORMAT_VIDEO,
+        .format.video = {
+            .codec = wendy_lite_sensorlink_VideoFormat_Codec_MJPEG,
+            .width = width,
+            .height = height,
+#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
+            .nominal_horizontal_fov_deg = cam_capture_nominal_horizontal_fov_deg(),
+#endif
+        },
+    };
+}
 
 static enum wcom_sensor_link_result sensor_link_get_manifest(
     struct wcom_sensor_descriptor *sensors, size_t max_sensors, size_t *sensor_count)
 {
     *sensor_count = 0;
     if (s_camera_ready && *sensor_count < max_sensors) {
-#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
-        const struct cam_capture_profile profile = cam_capture_profile();
-#endif
-        sensors[(*sensor_count)++] = (struct wcom_sensor_descriptor){
-            .channel_id = 0,
-            .input_id = 0,
-            .name = "camera",
-            .format_kind = WCOM_SENSOR_FORMAT_VIDEO,
-            .format.video = {
-                .codec = wendy_lite_sensorlink_VideoFormat_Codec_MJPEG,
-#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
-                .width = profile.width,
-                .height = profile.height,
-                .nominal_horizontal_fov_deg = profile.horizontal_fov,
-#else
-                .width = CAM_FRAME_WIDTH,
-                .height = CAM_FRAME_HEIGHT,
-#endif
-                .fps = 0,
-            },
-        };
+        uint32_t width;
+        uint32_t height;
+        cam_capture_primary_dimensions(&width, &height);
+        sensors[(*sensor_count)++] = video_descriptor(CAM_CHANNEL_PRIMARY, "camera", width, height);
     }
     if (s_microphone_ready && *sensor_count < max_sensors) {
         sensors[(*sensor_count)++] = (struct wcom_sensor_descriptor){
-            .channel_id = 1,
+            .channel_id = CAM_CHANNEL_MICROPHONE,
             // Its own input: a client may stream it alongside the camera.
-            .input_id = 1,
+            .input_id = CAM_CHANNEL_MICROPHONE,
             .name = "microphone",
             .format_kind = WCOM_SENSOR_FORMAT_AUDIO,
             .format.audio = {
@@ -56,11 +61,17 @@ static enum wcom_sensor_link_result sensor_link_get_manifest(
             },
         };
     }
+#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
+    if (s_vga_ready && *sensor_count < max_sensors) {
+        sensors[(*sensor_count)++] = video_descriptor(CAM_CHANNEL_VGA, "camera-vga",
+                                                       CAM_FRAME_WIDTH, CAM_FRAME_HEIGHT);
+    }
+#endif
     return WCOM_SENSOR_LINK_OK;
 }
 
-static enum wcom_sensor_link_result sensor_link_subscribe(
-    int client_id, const uint32_t *channel_ids, size_t count)
+static enum wcom_sensor_link_result subscribe_channels(
+    int client_id, const uint32_t *channel_ids, size_t count, wcom_sensor_link_subscribe_done_t done)
 {
     if (count == 0) {
         return WCOM_SENSOR_LINK_OK;
@@ -69,24 +80,42 @@ static enum wcom_sensor_link_result sensor_link_subscribe(
         return WCOM_SENSOR_LINK_FAIL;
     }
     for (size_t i = 0; i < count; ++i) {
-        if (!((channel_ids[i] == 0 && s_camera_ready) || (channel_ids[i] == 1 && s_microphone_ready))) {
-            return WCOM_SENSOR_LINK_FAIL;
+        switch (channel_ids[i]) {
+        case CAM_CHANNEL_PRIMARY:
+            if (s_camera_ready) continue;
+            break;
+        case CAM_CHANNEL_MICROPHONE:
+            if (s_microphone_ready) continue;
+            break;
+#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
+        case CAM_CHANNEL_VGA:
+            if (s_vga_ready) continue;
+            break;
+#endif
         }
+        return WCOM_SENSOR_LINK_FAIL;
     }
-    return cam_loop_start_many(client_id, channel_ids, count);
+    return cam_loop_start_many(client_id, channel_ids, count, done);
 }
 
+#if !CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
+static enum wcom_sensor_link_result sensor_link_subscribe(
+    int client_id, const uint32_t *channel_ids, size_t count)
+{
+    return subscribe_channels(client_id, channel_ids, count, NULL);
+}
+#endif
 static enum wcom_sensor_link_result sensor_link_unsubscribe(
     int client_id, const uint32_t *channel_ids, size_t count)
 {
     if (count == 0) {
         return WCOM_SENSOR_LINK_OK;
     }
-    if (!channel_ids || count > 2) {
+    if (!channel_ids || count > CAM_CHANNEL_COUNT) {
         return WCOM_SENSOR_LINK_FAIL;
     }
     for (size_t i = 0; i < count; ++i) {
-        if (channel_ids[i] > 1) {
+        if (channel_ids[i] >= CAM_CHANNEL_COUNT) {
             return WCOM_SENSOR_LINK_FAIL;
         }
     }
@@ -98,13 +127,18 @@ static enum wcom_sensor_link_result sensor_link_unsubscribe(
 
 static void sensor_link_disconnected(int client_id)
 {
-    cam_loop_stop(client_id, 0);
-    cam_loop_stop(client_id, 1);
+    for (uint32_t channel = 0; channel < CAM_CHANNEL_COUNT; channel++) {
+        cam_loop_stop(client_id, channel);
+    }
 }
 
 static const struct wcom_sensor_link_delegate s_delegate = {
     .on_sensor_link_get_manifest = sensor_link_get_manifest,
+#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
+    .on_sensor_link_subscribe_async = subscribe_channels,
+#else
     .on_sensor_link_subscribe = sensor_link_subscribe,
+#endif
     .on_sensor_link_unsubscribe = sensor_link_unsubscribe,
     .on_sensor_link_disconnected = sensor_link_disconnected,
 };
@@ -118,6 +152,16 @@ esp_err_t wendy_sensor_link_init(void)
     // Reserve internal DMA memory before WiFi and TLS fragment the heap.
     esp_err_t err = cam_capture_init();
     s_camera_ready = err == ESP_OK;
+#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
+    s_vga_ready = false;
+    if (s_camera_ready) {
+        uint32_t width;
+        uint32_t height;
+        cam_capture_primary_dimensions(&width, &height);
+        s_vga_ready = width >= CAM_FRAME_WIDTH && height >= CAM_FRAME_HEIGHT &&
+                      (width > CAM_FRAME_WIDTH || height > CAM_FRAME_HEIGHT);
+    }
+#endif
     if (!s_camera_ready) {
         ESP_LOGW(TAG, "camera unavailable: %s", esp_err_to_name(err));
     }
@@ -138,6 +182,9 @@ esp_err_t wendy_sensor_link_init(void)
             cam_capture_deinit();
             s_camera_ready = false;
         }
+#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
+        s_vga_ready = false;
+#endif
         if (s_microphone_ready) {
             mic_deinit();
             s_microphone_ready = false;

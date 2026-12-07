@@ -13,7 +13,7 @@ with tempfile.TemporaryDirectory() as temporary:
                     str(root / 'src/peer.c'), str(work / 'topology_driver.inc')], check=True)
     for observe, constrained in ((0, 0), (1, 0), (1, 1)):
         executable = work / f'carrier-observation-{observe}-{constrained}'
-        subprocess.run([os.environ.get('CC', 'cc'), '-std=c11', '-Wall', '-Wextra', '-Werror',
+        subprocess.run([os.environ.get('CC', 'cc'), '-std=c11', '-D_POSIX_C_SOURCE=200809L', '-Wall', '-Wextra', '-Werror',
                         '-Wno-misleading-indentation', '-fsanitize=address,undefined', '-pthread',
                         '-DWENDY_NET_MEMORY_HOST_BUDGET_TEST=1',
                         '-DCONFIG_WENDY_NET_CARRIER_OBSERVATION=' + str(observe),

@@ -15,6 +15,7 @@
 #include "lwip/tcpip.h"
 #include "mdns.h"
 #include "wendy_conf.h"
+#include "wendy_com_usb_mesh.h"
 #include "wendy_net_peer.h"
 #include "wendy_net_peer_protocol.h"
 #include "wendy_net_control.h"
@@ -1262,6 +1263,12 @@ static int update_listener(struct peer_state *s, const char *tenant, const char 
 }
 static void close_session(struct peer_state *s, int candidate)
 {
+#if CONFIG_WENDY_NET_USB
+    if (s->candidate.medium == WN_USB && s->setup_have_stream) {
+        wcom_usb_release();
+        s->setup_have_stream = false;
+    }
+#endif
     if (s->candidate.medium == WN_ESPNOW)
         wn_espnow_clear_link_rate(s);
     candidate = s->candidate_held ? s->candidate_index : -1;
@@ -1325,7 +1332,7 @@ static bool slot_free(struct peer_state *link)
 /* No extra reservation state: physical BLE owners cover the interval between
  * the actor relinquishing a pipe and its host-side release completing. */
 struct carrier_occupancy {
-    unsigned total, ble, lan;
+    unsigned total, on_medium, outgoing;
     unsigned physical_free;
     bool retiring, releasing, physical_ready;
 };
@@ -1339,14 +1346,18 @@ static bool incoming_demand_active(const struct peer_state *root, int64_t now)
     return false;
 #endif
 }
-static bool carrier_occupancy(struct peer_state *root, struct carrier_occupancy *out)
+static bool carrier_occupancy(struct peer_state *root, enum wn_medium medium,
+                              struct carrier_occupancy *out)
 {
     *out = (struct carrier_occupancy){.physical_ready = true, .physical_free = UINT_MAX};
     for (struct peer_state *link = root; link; link = link->next)
         if (!slot_free(link)) {
             out->total++;
-            out->ble += link->candidate.medium == WN_BLE;
-            out->lan += link->candidate.medium == WN_LAN;
+            if (link->candidate.medium == medium) {
+                out->on_medium++;
+                if (!link->setup_server)
+                    out->outgoing++;
+            }
             /* Clock/context cleanup still owns this actor slot. */
             bool releasing = !atomic_load(&link->active) && !link->setup_waiting &&
                              !atomic_load(&link->setup_pending);
@@ -1359,7 +1370,10 @@ static bool carrier_occupancy(struct peer_state *root, struct carrier_occupancy 
         if (!wble_mesh_capacity_snapshot(&physical))
             return false;
         out->total += physical.external;
-        out->ble += physical.external;
+        if (medium == WN_BLE) {
+            out->on_medium += physical.external;
+            out->outgoing += physical.external_outgoing;
+        }
         /* An outgoing GAP dial or accepted pipe precedes actor setup. It is
          * already the one in-flight join, as is an asynchronous release. */
         out->retiring |= physical.retiring != 0 || physical.external != 0;
@@ -1381,40 +1395,64 @@ static bool capacity_available(struct peer_state *root)
     }
     return count < root->config.max_links;
 }
+static const WendyComNetLinkLimits *medium_limits(struct peer_state *root, enum wn_medium medium)
+{
+    switch (medium) {
+    case WN_LAN:
+        return root->config.infrastructure_wifi ? &root->config.wifi_limits : NULL;
+    case WN_BLE:
+        return root->config.ble ? &root->config.ble_limits : NULL;
+    case WN_ESPNOW:
+        return root->config.espnow && wn_espnow_listener() >= 0 ? &root->config.espnow_limits : NULL;
+    default:
+        return NULL;
+    }
+}
+static bool outgoing_available(struct peer_state *root, enum wn_medium medium)
+{
+    const WendyComNetLinkLimits *limits = medium_limits(root, medium);
+    if (!limits || !limits->outgoing)
+        return false;
+#if WENDY_NET_NON_TRANSIT
+    unsigned outgoing = 0;
+    for (struct peer_state *link = root; link; link = link->next)
+        if (link->candidate.medium == medium && !link->setup_server && !slot_free(link))
+            outgoing++;
+    return outgoing < limits->outgoing;
+#else
+    struct carrier_occupancy used;
+    return carrier_occupancy(root, medium, &used) &&
+           used.outgoing < limits->outgoing;
+#endif
+}
 static bool medium_available(struct peer_state *root, enum wn_medium medium)
 {
 #if WENDY_NET_NON_TRANSIT
-    unsigned active = 0, total = 0;
+    unsigned on_medium = 0, total = 0;
     for (struct peer_state *s = root; s; s = s->next)
         if (!slot_free(s)) {
             total++;
             if (s->candidate.medium == medium)
-                active++;
-    }
+                on_medium++;
+        }
     if (total >= root->config.max_links)
         return false;
-    if (medium == WN_BLE)
-        return root->config.ble && active < root->config.ble_links;
-    if (medium == WN_ESPNOW)
-        return root->config.espnow && wn_espnow_listener() >= 0;
-    if (medium == WN_NAN)
-        return false; /* No NAN runtime in this delivery. */
-    return root->config.infrastructure_wifi && active < root->config.wifi_links;
 #else
     struct carrier_occupancy used;
-    if (!carrier_occupancy(root, &used) || used.total >= root->config.max_links)
+    if (!carrier_occupancy(root, medium, &used) || used.total >= root->config.max_links)
         return false;
-    if (medium == WN_BLE)
-        return root->config.ble && used.ble < root->config.ble_links;
-    if (medium == WN_ESPNOW)
-        return root->config.espnow && wn_espnow_listener() >= 0;
-    return medium == WN_LAN && root->config.infrastructure_wifi &&
-           used.lan < root->config.wifi_links;
+#if CONFIG_WENDY_NET_USB
+    if (medium == WN_USB)
+        return true; /* The physical mailbox has one owner. */
 #endif
+    unsigned on_medium = used.on_medium;
+#endif
+    const WendyComNetLinkLimits *limits = medium_limits(root, medium);
+    return limits && on_medium < limits->max;
 }
 #if CONFIG_WENDY_NET_BLE
 #if !WENDY_NET_NON_TRANSIT
-static struct peer_state *reclaim_victim(struct peer_state *, enum wn_medium);
+static struct peer_state *reclaim_victim(struct peer_state *, enum wn_medium, bool outgoing);
 #endif
 static bool ble_discovery_available(struct peer_state *root)
 {
@@ -1428,10 +1466,10 @@ static bool ble_discovery_available(struct peer_state *root)
             if (link->candidate.medium == WN_BLE)
                 ble++;
         }
-    return ble < root->config.ble_links && total < root->config.max_links;
+    return ble < root->config.ble_limits.max && total < root->config.max_links;
 #else
     /* A full redundant clique must still hear an unknown peer's probe. */
-    return medium_available(root, WN_BLE) || reclaim_victim(root, WN_BLE) != NULL;
+    return medium_available(root, WN_BLE) || reclaim_victim(root, WN_BLE, false) != NULL;
 #endif
 }
 #endif
@@ -1669,14 +1707,21 @@ static int setup_hello(struct peer_state *link)
             return -1;
     }
     struct wnc_io io = {.context = link, .read = carrier_read, .write = carrier_write};
-    if (wnc_init(&link->carrier, &io, link->control, PEER_CONTROL_BYTES, 8192, 65536) ||
+    size_t queue_limit = 8192;
+#if CONFIG_IDF_TARGET_ESP32S3
+    /* Leave room for the control-class reserves when a full TCP window is
+     * forwarded into the USB mailbox. Frames are charged on demand. */
+    if (link->tls_channel->output.storage)
+        queue_limit = link->candidate.medium == WN_USB ? 64 * 1024 : 32 * 1024;
+#endif
+    if (wnc_init(&link->carrier, &io, link->control, PEER_CONTROL_BYTES, queue_limit, 65536) ||
         wnc_fair_scheduler(&link->carrier, CONFIG_WENDY_NET_ROUTING_QUEUE_FRAMES) ||
         (link->operator_peer && wnc_operator_router(&link->carrier)))
         return -1;
     link->carrier.stall_timeout_us = INT64_C(30000000);
     link->carrier.frame_timeout_us = INT64_C(90000000);
     link->carrier.priority_reserve = 2048;
-    if (link->candidate.medium == WN_ESPNOW && link->tls_channel->input.storage) {
+    if (link->tls_channel->input.storage) {
         link->carrier.batch_ip = true;
         wendy_pki_retain_input_record(link->connection, WNC_IP_BATCH_BYTES + 256);
     }
@@ -1725,7 +1770,7 @@ static int advance_setup(struct peer_state *link, int64_t now)
     }
     enum wna_effect effect = wna_next(&link->tls_state, (uint64_t)now,
                                       link->tls_channel->input.size || link->tls_channel->eof,
-                                      wna_buffer_space(&link->tls_channel->output) != 0);
+                                      wna_buffer_available(&link->tls_channel->output) != 0);
     if (effect == WNA_CLOSE)
         return -1;
     if (effect == WNA_CRYPTO_PREPARE && !wnad_handshake_claim(link))
@@ -1745,15 +1790,20 @@ static int advance_setup(struct peer_state *link, int64_t now)
 }
 static struct wna_channel *allocate_carrier_channel(const struct wn_candidate *candidate)
 {
-    enum { ESPNOW_IO_BYTES = 6 * 1024 };
-    if (candidate->medium == WN_ESPNOW &&
+    enum { BUFFERED_IO_BYTES = 6 * 1024 };
+    bool use_external_buffers = candidate->medium == WN_ESPNOW;
+#if CONFIG_IDF_TARGET_ESP32S3
+    /* Buffer transit TLS records in PSRAM on the higher-bandwidth S3 links. */
+    use_external_buffers |= candidate->medium == WN_LAN || candidate->medium == WN_USB;
+#endif
+    if (use_external_buffers &&
         wendy_net_memory_scope_current().placement == WENDY_NET_MEMORY_EXTERNAL) {
-        struct wna_channel *channel = wendy_net_calloc(1, sizeof *channel + 2 * ESPNOW_IO_BYTES);
+        struct wna_channel *channel = wendy_net_calloc(1, sizeof *channel + 2 * BUFFERED_IO_BYTES);
         if (channel) {
             uint8_t *storage = (uint8_t *)(channel + 1);
             channel->input.storage = storage;
-            channel->output.storage = storage + ESPNOW_IO_BYTES;
-            channel->input.capacity = channel->output.capacity = ESPNOW_IO_BYTES;
+            channel->output.storage = storage + BUFFERED_IO_BYTES;
+            channel->input.capacity = channel->output.capacity = BUFFERED_IO_BYTES;
             return channel;
         }
     }
@@ -1887,13 +1937,13 @@ static bool incoming_opportunity_reserved(struct peer_state *root, enum wn_mediu
                                            bool actor_owned, bool physical_owned)
 {
     struct carrier_occupancy used;
-    if (!carrier_occupancy(root, &used))
+    if (!carrier_occupancy(root, medium, &used))
         return true;
     unsigned additional = actor_owned ? 0 : 1;
     if (used.total + additional >= root->config.max_links)
         return true;
     return medium == WN_BLE &&
-           (used.ble + additional >= root->config.ble_links ||
+           (used.on_medium + additional >= root->config.ble_limits.max ||
             used.physical_free <= (physical_owned ? 0U : 1U));
 }
 #if CONFIG_WENDY_NET_BLE
@@ -2061,7 +2111,8 @@ static int admit_link(struct peer_state *root, struct peer_state *link)
             active++;
     ESP_LOGI(TAG, "authenticated carrier admitted: peer=%s medium=%s link=%llu active=%u",
              link->operator_peer ? link->operator_peer->principal : link->candidate.device,
-             link->setup_have_stream            ? "BLE"
+             link->candidate.medium == WN_USB    ? "USB"
+             : link->setup_have_stream            ? "BLE"
              : link->candidate.medium == WN_ESPNOW ? "ESP-NOW"
              : link->candidate.medium == WN_NAN ? "NAN"
                                                 : "LAN",
@@ -2114,17 +2165,18 @@ static bool reclaimable_carrier(struct peer_state *link, int64_t now)
            !link->setup_waiting && !atomic_load(&link->setup_pending) &&
            !wncrypto_borrowed(link->connection) && identity_live(link, now);
 }
-static struct peer_state *reclaim_victim(struct peer_state *root, enum wn_medium medium)
+static struct peer_state *reclaim_victim(struct peer_state *root, enum wn_medium medium, bool outgoing)
 {
-    struct carrier_occupancy used;
-    if (!carrier_occupancy(root, &used) || used.retiring)
+    const WendyComNetLinkLimits *limits = medium_limits(root, medium);
+    if (!limits || (outgoing && !limits->outgoing))
         return NULL;
-    bool medium_full = (medium == WN_BLE &&
-                        (used.ble >= root->config.ble_links || !used.physical_ready)) ||
-                       (medium == WN_LAN && used.lan >= root->config.wifi_links);
-    if ((medium == WN_BLE && !root->config.ble) ||
-        (medium == WN_LAN && !root->config.infrastructure_wifi) || medium == WN_NAN ||
-        (!medium_full && used.total < root->config.max_links))
+    struct carrier_occupancy used;
+    if (!carrier_occupancy(root, medium, &used) || used.retiring)
+        return NULL;
+    bool outgoing_full = outgoing && used.outgoing >= limits->outgoing;
+    bool medium_full = outgoing_full || used.on_medium >= limits->max ||
+                       (medium == WN_BLE && !used.physical_ready);
+    if (!medium_full && used.total < root->config.max_links)
         return NULL;
     /* A submitted probe already owns this reclamation opportunity. */
     for (struct peer_state *link = root; link; link = link->next)
@@ -2133,7 +2185,7 @@ static struct peer_state *reclaim_victim(struct peer_state *root, enum wn_medium
     int64_t now = esp_timer_get_time();
     struct peer_state *victim = NULL;
     for (struct peer_state *link = root; link; link = link->next) {
-        if ((medium_full && link->candidate.medium != medium) ||
+        if ((medium_full && link->candidate.medium != medium) || (outgoing_full && link->setup_server) ||
             !reclaimable_carrier(link, now) || !wnrs_reclaim_idle(link->router, now))
             continue;
         for (struct peer_state *other = root; other; other = other->next)
@@ -2148,26 +2200,17 @@ static struct peer_state *reclaim_victim(struct peer_state *root, enum wn_medium
 }
 static bool candidate_room(struct peer_state *root, enum wn_medium medium)
 {
-    if (!medium_available(root, medium))
+    if (!medium_available(root, medium) || !outgoing_available(root, medium))
         return false;
 #if CONFIG_WENDY_NET_BLE
     if (medium == WN_BLE) {
         struct carrier_occupancy used;
-        return carrier_occupancy(root, &used) && used.physical_ready;
+        return carrier_occupancy(root, medium, &used) && used.physical_ready;
     }
 #endif
     return true;
 }
 #endif
-static bool espnow_outgoing_available(struct peer_state *root)
-{
-    unsigned outgoing = 0;
-    for (struct peer_state *link = root; link; link = link->next)
-        if (link->candidate.medium == WN_ESPNOW && !link->setup_server && !slot_free(link))
-            outgoing++;
-    return outgoing < root->config.espnow_links;
-}
-
 static int additional_candidate(struct peer_state *root, int64_t now, bool lan)
 {
     int best = -1;
@@ -2177,14 +2220,14 @@ static int additional_candidate(struct peer_state *root, int64_t now, bool lan)
         unsigned i = order[at];
         const struct wn_candidate *candidate = &root->selection->candidates[i];
 #if WENDY_NET_NON_TRANSIT
-        if (!medium_available(root, candidate->medium))
+        if (!medium_available(root, candidate->medium) || !outgoing_available(root, candidate->medium))
             continue;
 #else
         if (candidate->medium == WN_BLE && root->bootstrap_time)
             continue;
 #endif
         if (candidate->medium == WN_ESPNOW &&
-            (!root->config.espnow || wn_espnow_listener() < 0 || !espnow_outgoing_available(root)))
+            (!root->config.espnow || wn_espnow_listener() < 0))
             continue;
         if (candidate->passive || (candidate->medium == WN_LAN && !lan))
             continue;
@@ -2206,7 +2249,7 @@ static int additional_candidate(struct peer_state *root, int64_t now, bool lan)
               * penalty, even if this is the only discovered candidate. */
              (candidate->failures && (now < candidate->failed_ms ||
                 now - candidate->failed_ms < WN_CANDIDATE_FAILURE_PENALTY_MS)) ||
-             !reclaim_victim(root, candidate->medium)))
+             !reclaim_victim(root, candidate->medium, true)))
             continue;
         unsigned best_rank = best < 0 ? UINT_MAX
                                      : candidate_class(root, &root->selection->candidates[best]);
@@ -2335,6 +2378,7 @@ static void update_espnow(struct peer_state *root, const char *tenant,
                           const char *device, int64_t now)
 {
     unsigned previous_rate = root->config.espnow_rate;
+    WendyComNetLinkLimits prior = root->config.espnow_limits;
     bool changed = wn_settings_try_espnow(&root->config);
     bool check_channel = now >= espnow_channel_at;
     if (check_channel)
@@ -2343,6 +2387,7 @@ static void update_espnow(struct peer_state *root, const char *tenant,
     if (espnow_effective_channel &&
         (!root->config.espnow || espnow_effective_channel != channel ||
          previous_rate != root->config.espnow_rate ||
+         root->config.espnow_limits.outgoing < prior.outgoing || root->config.espnow_limits.max < prior.max ||
          (check_channel && !wn_espnow_channel_live(channel)))) {
         stop_espnow(root);
         espnow_retry_at = now;
@@ -2373,6 +2418,7 @@ static void update_espnow(struct peer_state *root, const char *tenant,
         applied_config.espnow = root->config.espnow && espnow_effective_channel != 0;
         applied_config.espnow_channel = channel;
         applied_config.espnow_links = root->config.espnow_links;
+        applied_config.espnow_limits = root->config.espnow_limits;
         applied_config.espnow_rate = root->config.espnow_rate;
         pthread_mutex_unlock(&state_lock);
     }
@@ -2400,7 +2446,7 @@ static int plan_additional_candidate(struct peer_state *root, int64_t now, bool 
     if (!candidate_room(root, candidate->medium)) {
         if (peer_has_working_carrier(root, NULL, candidate->device))
             return -1;
-        struct peer_state *victim = reclaim_victim(root, candidate->medium);
+        struct peer_state *victim = reclaim_victim(root, candidate->medium, true);
         if (!victim)
             return -1;
         /* retire_link must not turn a transient context loan into a sticky
@@ -2433,7 +2479,7 @@ static void maintain_incoming_demand(struct peer_state *root, int64_t now)
 {
     if (root->incoming_probe_waiting) {
         struct carrier_occupancy used;
-        if (carrier_occupancy(root, &used) && !used.releasing) {
+        if (carrier_occupancy(root, WN_BLE, &used) && !used.releasing) {
             root->incoming_probe_waiting = false;
             root->incoming_probe_until_us =
                 now + INT64_C(1000) * WN_CANDIDATE_FAILURE_PENALTY_MS;
@@ -2469,10 +2515,10 @@ static bool reclaim_for_incoming_probe(struct peer_state *root)
                                             INT64_C(1000) * WN_CANDIDATE_FAILURE_PENALTY_MS;
         return false;
     }
-    struct peer_state *victim = reclaim_victim(root, WN_BLE);
+    struct peer_state *victim = reclaim_victim(root, WN_BLE, false);
     if (!victim) {
         struct carrier_occupancy used;
-        if (held && carrier_occupancy(root, &used) && used.releasing) {
+        if (held && carrier_occupancy(root, WN_BLE, &used) && used.releasing) {
             root->incoming_probe_waiting = true;
             root->incoming_probe_until_us = 0;
         } else if (held && !root->incoming_probe_waiting)
@@ -2501,7 +2547,7 @@ static bool ble_probe_available(struct peer_state *root)
      * only an ordinary retry after release may acquire a pipe or handshake. */
     return ble_admission_available(root) ||
            (root->clock_ready && setup_capacity_available(root) && setup_room(root) &&
-            reclaim_victim(root, WN_BLE) != NULL);
+            reclaim_victim(root, WN_BLE, false) != NULL);
 }
 #endif
 #endif
@@ -2688,6 +2734,26 @@ static void router_run(struct peer_state *root)
         }
         struct wn_candidate hint = {.medium = WN_LAN, .port = 43024, .cost = WNR_LAN_COST};
         bool accepted = false;
+#if CONFIG_WENDY_NET_USB
+        bool usb_room = root->clock_ready && setup_capacity_available(root) &&
+                        setup_room(root) && medium_available(root, WN_USB);
+        wcom_usb_admission(usb_room, wnad_wake);
+        if (usb_room && wcom_usb_take()) {
+            struct peer_state *link = reserve_slot(root);
+            if (!link)
+                wcom_usb_release();
+            else {
+                struct wn_candidate usb = {.medium = WN_USB, .port = 1, .cost = 64,
+                                           .address = "native-usb", .passive = true};
+                link->setup_stream = (struct wendy_pki_stream){
+                    .read = wcom_usb_read, .write = wcom_usb_write};
+                link->setup_have_stream = true;
+                link->setup_server = true;
+                begin_setup(link, &usb, -1);
+                accepted = true;
+            }
+        }
+#endif
 #if CONFIG_WENDY_NET_BLE
         struct wble_mesh_peer remote;
         struct wble_mesh_pipe *pipe =
@@ -2720,7 +2786,8 @@ static void router_run(struct peer_state *root)
         if (pipe) {
             accepted = true;
             struct peer_state *link =
-                setup_capacity_available(root) && setup_room(root) && medium_available(root, WN_BLE)
+                setup_capacity_available(root) && setup_room(root) && medium_available(root, WN_BLE) &&
+                (remote.server || outgoing_available(root, WN_BLE))
                     ? reserve_slot(root)
                     : NULL;
             if (!link)
@@ -2828,6 +2895,9 @@ static void router_run(struct peer_state *root)
                 output_drained = false;
 #endif
         }
+#if CONFIG_WENDY_NET_USB
+        output_drained &= wcom_usb_drained();
+#endif
         wn_settings_poll(output_drained);
 #if CONFIG_WENDY_NET_BLE
         /* Apply the same actor admission decision before NimBLE allocates an
@@ -2875,6 +2945,9 @@ static void router_run(struct peer_state *root)
                     maximum = root->listener;
             }
             int64_t deadline = esp_timer_get_time() + INT64_C(1000000);
+            int64_t radio_deadline = wn_espnow_tx_deadline();
+            if (radio_deadline < deadline)
+                deadline = radio_deadline;
             int64_t announcement_deadline = wnrs_node_deadline(root->router_node);
             if (announcement_deadline < deadline)
                 deadline = announcement_deadline;
@@ -2898,7 +2971,7 @@ static void router_run(struct peer_state *root)
                     continue;
                 int fd = link->setup_fd;
                 if (fd >= 0 && link->tls_channel) {
-                    if (wna_buffer_space(&link->tls_channel->input))
+                    if (wna_buffer_available(&link->tls_channel->input))
                         FD_SET(fd, &rd);
                     if (link->setup_connecting || link->tls_channel->output.size)
                         FD_SET(fd, &wr);
@@ -3106,6 +3179,9 @@ static void run(void *argument)
     atomic_store(&runtime_error, 0);
     atomic_store(&runtime_state, WendyComNetState_WENDY_COM_NET_RUNNING);
     router_run(s);
+#if CONFIG_WENDY_NET_USB
+    wcom_usb_admission(false, NULL);
+#endif
     finish_shutdown(s);
     atomic_store(&topology_actor, NULL);
     wendy_net_memory_scope_leave(previous);

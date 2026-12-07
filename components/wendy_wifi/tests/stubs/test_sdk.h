@@ -84,7 +84,7 @@ typedef int wifi_second_chan_t;
 #define WIFI_AUTH_WPA2_PSK 1
 #define WIFI_MODE_STA 0
 #define WIFI_IF_STA 0
-#define WIFI_PS_NONE 0
+typedef enum { WIFI_PS_NONE, WIFI_PS_MIN_MODEM, WIFI_PS_MAX_MODEM } wifi_ps_type_t;
 #define WIFI_SECOND_CHAN_NONE 0
 esp_err_t esp_wifi_init(const wifi_init_config_t *config);
 esp_err_t esp_wifi_connect(void);
@@ -93,7 +93,8 @@ esp_err_t esp_wifi_set_mode(int mode);
 esp_err_t esp_wifi_set_config(int interface, const wifi_config_t *config);
 esp_err_t esp_wifi_start(void);
 esp_err_t esp_wifi_stop(void);
-esp_err_t esp_wifi_set_ps(int mode);
+esp_err_t esp_wifi_set_ps(wifi_ps_type_t mode);
+esp_err_t esp_wifi_get_ps(wifi_ps_type_t *mode);
 esp_err_t esp_wifi_sta_get_ap_info(wifi_ap_record_t *ap);
 esp_err_t esp_wifi_get_country(wifi_country_t *country);
 esp_err_t esp_wifi_get_channel(uint8_t *primary, wifi_second_chan_t *secondary);

@@ -275,6 +275,11 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_test(NAME driver_setup_lifecycle COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_LIST_DIR}/setup_lifecycle_success_test.py")
 set_tests_properties(driver_setup_lifecycle PROPERTIES TIMEOUT 30)
+add_test(NAME driver_espnow_tx_queue COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_LIST_DIR}/espnow_tx_queue_test.py")
+add_test(NAME driver_espnow_retry COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_LIST_DIR}/espnow_retry_test.py")
+set_tests_properties(driver_espnow_retry PROPERTIES TIMEOUT 30)
 session_test(endpoint_replay_regression endpoint_replay_regression_test.c "${session_key}")
 
 add_test(NAME driver_mesh_clock COMMAND "${Python3_EXECUTABLE}"

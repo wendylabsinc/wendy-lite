@@ -28,7 +28,8 @@
 #include <string.h>
 #include <unistd.h>
 
-#if CONFIG_WENDY_WIFI_ENABLED && (CONFIG_IDF_TARGET_ESP32C5 || CONFIG_IDF_TARGET_ESP32C6 || \
+#if CONFIG_WENDY_WIFI_ENABLED && (CONFIG_IDF_TARGET_ESP32S3 || CONFIG_IDF_TARGET_ESP32C5 || \
+                                 CONFIG_IDF_TARGET_ESP32C6 || \
                                  (CONFIG_IDF_TARGET_ESP32P4 && CONFIG_ESP_HOSTED_ENABLE_PEER_DATA_TRANSFER))
 #if CONFIG_IDF_TARGET_ESP32P4
 #include "esp_hosted_misc.h"
@@ -38,9 +39,14 @@
 #endif
 
 enum { IP_MTU = 1280, HEADER_SIZE = 5, QUEUE_DEPTH = 4, AD_SIZE = 40 };
+#if !CONFIG_IDF_TARGET_ESP32P4
+_Static_assert(IP_MTU + HEADER_SIZE <= ESP_NOW_MAX_DATA_LEN_V2,
+               "ESP-NOW v2 must carry a complete IPv6 frame");
+#endif
 /* Larger data queues live in PSRAM. Keep the constrained profile's small
  * actor-driven queues, including its original internal memory requirement. */
 enum { WORKER_QUEUE_DEPTH = 24, WORKER_RX_BUDGET = 8, SEND_TIMEOUT_MS = 2000 };
+enum { TX_RETRY_DELAY_US = 10000, TX_MAX_RETRIES = 3 };
 enum { IPV6_HEADER_SIZE = 40, TCP_HEADER_SIZE = 20 };
 enum { PRESENCE = 1, IPV6 = 2 };
 static const uint8_t broadcast[6] = {255, 255, 255, 255, 255, 255};
@@ -67,6 +73,13 @@ static unsigned running_generation, interface_index;
 static int listener = -1;
 static bool backend_started;
 static int64_t advertise_at;
+
+struct tx_retry {
+    int64_t at;
+    unsigned count;
+};
+static struct tx_retry actor_retry;
+static bool actor_identity_ready;
 
 static void run_radio(void *context);
 
@@ -621,6 +634,8 @@ void wn_espnow_stop(void)
     else if (tx)
         vQueueDelete(tx);
     rx = tx = NULL;
+    actor_retry = (struct tx_retry){0};
+    actor_identity_ready = false;
     wendy_wifi_espnow_release();
 }
 
@@ -717,25 +732,57 @@ static void deliver_ip(const struct frame *packet, bool accepting)
         pbuf_free(p);
 }
 
-static bool submit_frame(const struct frame *packet, unsigned current, int64_t now)
+static esp_err_t submit_frame(const struct frame *packet, unsigned current, int64_t now)
 {
-    if (packet->generation != current || atomic_load(&generation) != current ||
-        atomic_load(&radio_paused))
-        return false;
+    if (packet->generation != current || atomic_load(&generation) != current)
+        return ESP_ERR_INVALID_STATE;
+    if (atomic_load(&radio_paused))
+        return ESP_ERR_NOT_FINISHED;
     atomic_store(&send_deadline_ms, send_timeout_at(now));
-    if (radio_send(packet) == ESP_OK)
-        return true;
-    atomic_store(&send_deadline_ms, 0);
-    return false;
+    esp_err_t result = radio_send(packet);
+    if (result != ESP_OK)
+        atomic_store(&send_deadline_ms, 0);
+    return result;
+}
+
+static esp_err_t submit_queued_ip(struct frame *packet, unsigned current, int64_t now,
+                                 struct tx_retry *retry)
+{
+#if CONFIG_IDF_TARGET_ESP32S3
+    /* Only the consumer removes entries. Producers append, so the rejected
+     * packet can stay at the head without a second frame on the task stack. */
+    if (xQueuePeek(tx, packet, 0) != pdTRUE)
+        return ESP_ERR_NOT_FOUND;
+    esp_err_t result = submit_frame(packet, current, now);
+    /* A scan can start after the worker peeks. Resume with the same head
+     * and retry budget since the SDK never saw this attempt. */
+    if (result == ESP_ERR_NOT_FINISHED)
+        return result;
+    if (result == ESP_ERR_ESPNOW_NO_MEM && retry->count < TX_MAX_RETRIES) {
+        retry->count++;
+        retry->at = esp_timer_get_time() + TX_RETRY_DELAY_US;
+    } else {
+        (void)xQueueReceive(tx, packet, 0);
+        *retry = (struct tx_retry){0};
+    }
+    return result;
+#else
+    (void)retry;
+    return xQueueReceive(tx, packet, 0) == pdTRUE
+        ? submit_frame(packet, current, now) : ESP_ERR_NOT_FOUND;
+#endif
 }
 
 static void run_radio(void *context)
 {
     (void)context;
+    struct tx_retry retry = {0};
+    TickType_t wait = portMAX_DELAY;
     for (;;) {
-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        ulTaskNotifyTake(pdTRUE, wait);
         if (atomic_load(&worker_stop))
             break;
+        wait = portMAX_DELAY;
         unsigned current = atomic_load(&generation);
         if (!(current & 1u))
             continue;
@@ -746,11 +793,23 @@ static void run_radio(void *context)
             if (packet.generation == current && memcmp(packet.mac, station, 6))
                 deliver_ip(&packet, atomic_load(&accepting_connections));
         }
-        if (!atomic_load(&radio_paused) && !atomic_load(&send_deadline_ms) &&
-            (xQueueReceive(advertisements, &packet, 0) == pdTRUE ||
-             xQueueReceive(tx, &packet, 0) == pdTRUE) &&
-            !submit_frame(&packet, current, esp_timer_get_time()) && uxQueueMessagesWaiting(tx))
-            xTaskNotifyGive(xTaskGetCurrentTaskHandle());
+        if (!atomic_load(&radio_paused) && !atomic_load(&send_deadline_ms)) {
+            int64_t now = esp_timer_get_time();
+            if (now >= retry.at) {
+                esp_err_t result;
+                if (!retry.count && xQueueReceive(advertisements, &packet, 0) == pdTRUE)
+                    result = submit_frame(&packet, current, now);
+                else
+                    result = submit_queued_ip(&packet, current, now, &retry);
+                if (result != ESP_OK && !retry.count &&
+                    (uxQueueMessagesWaiting(tx) || uxQueueMessagesWaiting(advertisements)))
+                    xTaskNotifyGive(xTaskGetCurrentTaskHandle());
+            }
+            if (retry.count && !atomic_load(&radio_paused)) {
+                int64_t remaining = retry.at - esp_timer_get_time();
+                wait = remaining > 0 ? pdMS_TO_TICKS((remaining + 999) / 1000) + 1 : 1;
+            }
+        }
         if (uxQueueMessagesWaiting(data_rx)) {
             xTaskNotifyGive(xTaskGetCurrentTaskHandle());
             vTaskDelay(1);
@@ -794,7 +853,8 @@ void wn_espnow_poll(const char *tenant, const char *device, bool accepting,
     atomic_store(&accepting_connections, accepting);
     struct wn_ble_scope scope;
     uint8_t uuid[16];
-    if (!discovery_identity(&scope, uuid, tenant, device))
+    actor_identity_ready = discovery_identity(&scope, uuid, tenant, device);
+    if (!actor_identity_ready)
         return;
     struct frame packet;
     for (unsigned i = 0; i < QUEUE_DEPTH && xQueueReceive(rx, &packet, 0) == pdTRUE; i++) {
@@ -816,27 +876,48 @@ void wn_espnow_poll(const char *tenant, const char *device, bool accepting,
     }
     if (atomic_load(&radio_paused) || (!worker && atomic_load(&send_deadline_ms)))
         return;
-    if (now >= advertise_at) {
-        advertise_at = now + 900000 + esp_random() % 200001;
-        memcpy(packet.mac, broadcast, 6);
-        memcpy(packet.bytes, prefix, sizeof prefix);
-        packet.bytes[4] = PRESENCE;
-        memcpy(packet.bytes + HEADER_SIZE, scope.network_hash, 2);
-        memcpy(packet.bytes + HEADER_SIZE + 2, scope.tenant_wire, 16);
-        memcpy(packet.bytes + HEADER_SIZE + 18, uuid, 16);
-        packet.bytes[AD_SIZE - 1] = accepting;
-        packet.size = AD_SIZE;
-        packet.generation = running_generation;
-        if (worker) {
-            xQueueOverwrite(advertisements, &packet);
-            wake_data_path();
+    if (now < actor_retry.at)
+        return;
+    if (actor_retry.count || now < advertise_at) {
+        if (worker)
             return;
-        }
-    } else if (worker || xQueueReceive(tx, &packet, 0) != pdTRUE) {
+        esp_err_t result = submit_queued_ip(&packet, running_generation, now, &actor_retry);
+#if CONFIG_IDF_TARGET_ESP32S3
+        if (result != ESP_OK && !actor_retry.count && uxQueueMessagesWaiting(tx))
+            wake_data_path();
+#else
+        (void)result;
+#endif
         return;
     }
-    (void)submit_frame(&packet, running_generation, now);
+    advertise_at = now + 900000 + esp_random() % 200001;
+    memcpy(packet.mac, broadcast, 6);
+    memcpy(packet.bytes, prefix, sizeof prefix);
+    packet.bytes[4] = PRESENCE;
+    memcpy(packet.bytes + HEADER_SIZE, scope.network_hash, 2);
+    memcpy(packet.bytes + HEADER_SIZE + 2, scope.tenant_wire, 16);
+    memcpy(packet.bytes + HEADER_SIZE + 18, uuid, 16);
+    packet.bytes[AD_SIZE - 1] = accepting;
+    packet.size = AD_SIZE;
+    packet.generation = running_generation;
+    if (worker) {
+        xQueueOverwrite(advertisements, &packet);
+        wake_data_path();
+        return;
+    }
+    /* Rejected broadcasts have no completion callback to wake the actor. */
+    if (submit_frame(&packet, running_generation, now) != ESP_OK && uxQueueMessagesWaiting(tx))
+        wake_data_path();
 }
+
+int64_t wn_espnow_tx_deadline(void)
+{
+    /* Keep the queued head's backoff, but only arm the timer when it can send. */
+    if (!worker && actor_identity_ready && actor_retry.count && !atomic_load(&radio_paused))
+        return actor_retry.at;
+    return INT64_MAX;
+}
+
 #else
 bool wn_espnow_supported(void) { return false; }
 bool wn_espnow_worker_active(void) { return false; }
@@ -848,6 +929,7 @@ esp_err_t wn_espnow_start(unsigned channel) { (void)channel; return ESP_ERR_NOT_
 void wn_espnow_stop(void) {}
 bool wn_espnow_channel_live(unsigned channel) { (void)channel; return false; }
 int wn_espnow_listener(void) { return -1; }
+int64_t wn_espnow_tx_deadline(void) { return INT64_MAX; }
 int wn_espnow_accept(struct wn_candidate *candidate) { (void)candidate; return -1; }
 int wn_espnow_connect(const struct wn_candidate *candidate, bool *connecting)
 { (void)candidate; (void)connecting; return -1; }

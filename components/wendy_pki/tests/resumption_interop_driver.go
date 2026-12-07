@@ -13,6 +13,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -23,6 +24,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -36,7 +38,10 @@ func main() {
 	const tenant = "2558fd76-afc7-466e-9613-6b715296a526"
 	const serverID = "00000000-0000-4000-8000-000000000004"
 	const clientID = "00000000-0000-4000-8000-000000000005"
-	leafServer := os.Args[3] == "leaf-server"
+	role := os.Args[3]
+	leafServer := role == "leaf-server"
+	classicalPair := role == "classical-pair"
+	rejectDowngrade := strings.HasPrefix(role, "reject-")
 	dir, e := os.MkdirTemp("", "lite-resumption-")
 	must(e)
 	defer os.RemoveAll(dir)
@@ -54,7 +59,7 @@ func main() {
 	must(e)
 	leaf := func(id string, serial int64, issuer *x509.Certificate, issuerKey crypto.Signer) (tls.Certificate, []byte) {
 		var key crypto.Signer
-		if os.Args[2] == "mldsa65" && id == clientID && os.Args[3] != "pair" && !leafServer {
+		if os.Args[2] == "mldsa65" && id == clientID && role != "pair" && !classicalPair && !leafServer {
 			key, e = mldsa.GenerateKey(mldsa.MLDSA65())
 		} else {
 			key, e = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -71,7 +76,7 @@ func main() {
 	}
 	server, keyDER := leaf(serverID, 2, parsedRoot, rootKey)
 	clientIssuer, clientIssuerKey := parsedRoot, rootKey
-	if leafServer {
+	if leafServer || classicalPair {
 		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		must(err)
 		// Same signing key and CA name across an EST renewal. Changing only
@@ -79,7 +84,7 @@ func main() {
 		for i, name := range []string{"peer-issuer.der", "renewed-peer-issuer.der"} {
 			ca := &x509.Certificate{SerialNumber: big.NewInt(10 + int64(i)),
 				Subject: pkix.Name{CommonName: tenant + " Lite Device CA"},
-				IsCA:    true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
+				IsCA:    true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign, MaxPathLenZero: true,
 				NotBefore: root.NotBefore, NotAfter: root.NotAfter}
 			der, err := x509.CreateCertificate(rand.Reader, ca, parsedRoot, key.Public(), rootKey)
 			must(err)
@@ -102,9 +107,9 @@ func main() {
 	must(e)
 	defer listener.Close()
 
-	if os.Args[3] == "pair" {
+	if role == "pair" || classicalPair {
 		must(os.WriteFile(filepath.Join(dir, "peer-key.der"), clientKey, 0600))
-		must(os.WriteFile(filepath.Join(dir, "peer-cert.der"), append(client.Certificate[0], rootDER...), 0600))
+		must(os.WriteFile(filepath.Join(dir, "peer-cert.der"), append(client.Certificate[0], clientIssuer.Raw...), 0600))
 		child := func(key, cert, self, peer, role string) *exec.Cmd {
 			cmd := exec.Command(os.Args[1], filepath.Join(dir, key), filepath.Join(dir, cert), filepath.Join(dir, "root.der"), strconv.Itoa(listener.Addr().(*net.TCPAddr).Port), tenant, self, peer, role)
 			cmd.Stdout = os.Stdout
@@ -112,9 +117,13 @@ func main() {
 			must(cmd.Start())
 			return cmd
 		}
-		left := child("key.der", "cert.der", serverID, clientID, "pair-server")
+		pairRole := "pair"
+		if classicalPair {
+			pairRole = "classical"
+		}
+		left := child("key.der", "cert.der", serverID, clientID, pairRole+"-server")
 		defer left.Process.Kill()
-		right := child("peer-key.der", "peer-cert.der", clientID, serverID, "pair-client")
+		right := child("peer-key.der", "peer-cert.der", clientID, serverID, pairRole+"-client")
 		defer right.Process.Kill()
 		for round := 0; round < 6; round++ {
 			must(listener.(*net.TCPListener).SetDeadline(time.Now().Add(15 * time.Second)))
@@ -156,7 +165,10 @@ func main() {
 	}
 	config.NextProtos = []string{alias, "wendy-local-mesh-ble/2"}
 	rounds := 6
-	nativeClient := os.Args[3] != "server" && !leafServer
+	if rejectDowngrade {
+		rounds = 3
+	}
+	nativeClient := role == "client" || role == "reject-client"
 	if nativeClient {
 		config = &tls.Config{MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13,
 			Certificates: []tls.Certificate{client}, ClientCAs: pool,
@@ -200,6 +212,19 @@ func main() {
 		must(e)
 		must(raw.SetDeadline(time.Now().Add(15 * time.Second)))
 		roundConfig := config.Clone()
+		group := tls.X25519MLKEM768
+		if leafServer || rejectDowngrade && round > 0 {
+			group = tls.X25519
+		}
+		roundConfig.CurvePreferences = []tls.CurveID{group}
+		if nativeClient {
+			selectConfig := roundConfig.GetConfigForClient
+			roundConfig.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+				chosen, err := selectConfig(hello)
+				chosen.CurvePreferences = roundConfig.CurvePreferences
+				return chosen, err
+			}
+		}
 		var conn *tls.Conn
 		if nativeClient {
 			conn = tls.Server(raw, roundConfig)
@@ -207,6 +232,9 @@ func main() {
 			conn = tls.Client(raw, roundConfig)
 		}
 		must(conn.Handshake())
+		if conn.ConnectionState().CurveID != group {
+			panic(fmt.Sprintf("round %d negotiated %v, want %v", round, conn.ConnectionState().CurveID, group))
+		}
 		if leafServer && conn.ConnectionState().NegotiatedProtocol != alias {
 			panic(fmt.Sprintf("round %d did not select the leaf-only ALPN", round))
 		}
@@ -214,7 +242,14 @@ func main() {
 			panic(fmt.Sprintf("round %d resumed=%t", round, conn.ConnectionState().DidResume))
 		}
 		message := make([]byte, 1)
-		_, e = io.ReadFull(conn, message)
+		read, e := io.ReadFull(conn, message)
+		if rejectDowngrade && round > 0 {
+			if read != 0 || (e != io.EOF && !errors.Is(e, syscall.ECONNRESET)) {
+				panic(fmt.Sprintf("round %d should close after rejecting X25519, got %v", round, e))
+			}
+			conn.Close()
+			continue
+		}
 		must(e)
 		if message[0] != 'x' {
 			panic("wrong data")

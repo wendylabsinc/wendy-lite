@@ -170,6 +170,9 @@ func TestLiteIssuerInteropNormal(t *testing.T) {
 							t.Fatalf("Go handshake: %v\n%s", err, output.String())
 						}
 						state := connection.ConnectionState()
+						if state.CurveID != tls.X25519MLKEM768 {
+							t.Fatalf("Go/Lite key exchange = %v, want X25519MLKEM768", state.CurveID)
+						}
 						want := len(native.Certificate.Certificate)
 						if known { want=1 } else if partial && !legacy && !fixture.cooldown && !constrainedAgent { want=2 }
 						if len(state.PeerCertificates) != want {

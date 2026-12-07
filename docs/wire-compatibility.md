@@ -46,7 +46,7 @@ fields and incompatible versions alongside those tests.
 | WendyCom link framing | Magic `A5`, frame version `2`, category/channel and 16-bit body length | Known version establishes header layout. Future categories can be drained by their stated length; an unsupported header version is rejected. |
 | WendyCom commands, responses, events and channel services | Required major/minor handshake; current major `2`; TLS management uses `wendy-com/2` | Protobuf field numbers and oneof tags provide additive extension points. Unknown fields and optional variants do not become another known command. Major changes require a new handshake major. |
 | Configuration, app transfer, console, topology and radio settings | WendyCom 2 command/event scope | These protobuf payloads share management negotiation. Console/app bytes are opaque; command-specific required fields/presence still apply. Restricted Wi-Fi-only configuration rejects unknown root fields instead of applying an unrecognized configuration action; nested optional fields remain extensible. Topology readers omit unsupported future record kinds and owner roles before interpreting current row fields and mark the resulting view partial. |
-| SensorLink catalogue, subscriptions, data and ping | WendyCom 2 envelope; each generic sensor descriptor names its own schema such as `wendy.temperature.celsius.f32le.v1` | Protobuf additions are optional. A new sample layout needs a new schema identity; receivers must not decode an unknown schema as a known sample. |
+| SensorLink catalogue, subscriptions, data and ping | WendyCom 2 envelope; each generic sensor descriptor names its own schema such as `wendy.temperature.celsius.f32le.v1` | Protobuf additions are optional. A new sample layout needs a new schema identity; receivers must not decode an unknown schema as a known sample. `SensorData.ts_uncertainty_us` is such an addition: a source that did not measure it leaves it absent, and a receiver takes absent as unknown, never as zero. |
 | Development Cloud gRPC relay | `WendyComRelayService.WendyComRelay` RPC identity; payload carries a separate WendyCom 2 handshake | Required initial Open selects the channel. Unknown later protobuf variants are ignored. Incompatible relay control needs a separately named RPC/service; it is not implied by the enclosed WendyCom version. |
 | Native carrier stream | `wendy-local-mesh-ble/2` ALPN; router hello version `1`; operator uses its own router ALPN | Five-byte kind/length framing scopes router control and IP fragments. Unknown bounded frame kinds can be drained. A changed frame header needs a new carrier protocol selection. |
 | Operator-router admission | `wendy-net-operator-router/1` ALPN and typed hello/ready messages | Required hello/instance and ready stay mandatory. Optional map fields can be ignored; a new mandatory exchange needs a new selected operator protocol. |
@@ -68,6 +68,19 @@ fields and incompatible versions alongside those tests.
 | Native TLS, issuer-cache hints, timestamping and HTTPS | Native PKI TLS 1.3; exact application ALPN; issuer-cache `WCI` v1 hints and named `wendy-net-cached` offers; RFC 3161 and HTTP | TLS/HTTP/DER framing is library-owned; the issuer-cache ALPN suffix is scoped by `WCI` version 1 or the separate `wendy-net-cached` marker name. Unknown or unusable hints fall back to the ordinary certificate exchange; no hint grants identity. Application protocol versioning remains separate. The development gRPC relay uses its own TLS configuration, which permits TLS 1.2 or later. |
 | DNS bootstrap and direct timestamp HTTPS | Standard DNS query/response fields and RR `RDLENGTH`; ordinary HTTPS/TLS to the configured timestamp authority | Unknown DNS RR types are skipped by their lengths while known answer fields remain checked. Direct timestamp traffic retains TLS, HTTP and RFC 3161 framing; no peer timestamp tunnel is started. |
 | Korvo benchmark serial JSON | Per-record `version=1`; absent version means legacy version 1 | Unknown record versions, test names and optional targets are ignored. Required known qualification results still must be present and successful. Extra object members are ignored. |
+
+## Native USB mesh stream
+
+The XIAO S3 relay build uses `idf.py -D IDF_TARGET=esp32s3 @boards/seeed_xiao_esp32s3_usb_relay.cfg build` in a fresh build directory. All firmware profiles report WendyCom 2.1 on every management transport. A host opens category 1, channel 0 only when the local serial handshake reply sets `usb_mesh_supported`. An absent or false flag selects ordinary category 0 management. OPEN reports whether the stream is available now.
+
+| Body (bytes in hex) | Meaning |
+| --- | --- |
+| `01 01` | Host requests stream version 1. |
+| `02 01`, `03`, `07` | Relay accepts with one chunk of initial credit, reports busy, or rejects the requested version. |
+| `04 credit [data]` | Host exchanges up to 1024 ordered TLS bytes. The relay replies in the same format. Credit 1 permits one chunk in the opposite direction, credit 0 permits an empty poll. Host credit applies to this reply, relay credit to the next request. |
+| `05`, `06` | Host closes the stream. Relay acknowledges closure or reports that the stream has ended. |
+
+The host waits for each reply before sending another exchange. Both sides apply normal serial escaping. A lost exchange, invalid credit, or physical disconnect ends the stream. Reconnection opens a fresh stream and authenticates the mesh peers again. The relay admits the stream through its normal link budget.
 
 ## Manifest lifetime policy
 

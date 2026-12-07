@@ -27,6 +27,9 @@ struct wna_channel {
 };
 ssize_t wna_read(void *, void *, size_t);
 ssize_t wna_write(void *, const void *, size_t);
+size_t wna_buffer_available(const struct wna_buffer *);
+ssize_t wna_buffer_append(struct wna_buffer *, const void *, size_t);
+/* Compact the unread bytes and expose all remaining capacity at the tail. */
 size_t wna_buffer_space(struct wna_buffer *);
 void wna_buffer_consume(struct wna_buffer *, size_t);
 /* Context ownership is an explicit state, not an advisory mutex. Every actor
