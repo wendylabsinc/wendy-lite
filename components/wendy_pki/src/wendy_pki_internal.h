@@ -99,6 +99,12 @@ struct wendy_pki_connection
     size_t mesh_roots_size;
     bool compact_records, allow_operator_router;
     bool local_classical_lite, peer_classical_lite, peer_lite_issuer;
+    /* Operator accept paths other than the relay also trust the pinned Lite
+     * Operator Authority. lite_anchor is that extra element of roots; the
+     * verify callback sets peer_lite_anchor when the peer chain ends there,
+     * which selects the Lite leaf profile instead of the primary one. */
+    mbedtls_x509_crt *lite_anchor;
+    bool peer_lite_anchor;
     size_t retained_input_record;
     /* Temporary native-DER setup guard. Cleanup owns it until ssl_setup. */
     unsigned char *setup_input_reservation;
@@ -191,16 +197,19 @@ int pki_http_post_enrollment(const char *url, const char *type, const char *toke
                              uint8_t **response, size_t *response_size,
                   char **lite_authority_header);
 
+/* lite_authority is the optional pinned Lite Operator Authority (DER, may be
+ * empty). An operator leaf whose chain ends at it must pass the Lite leaf
+ * profile; a chain that ends at a device root must pass the primary profile. */
 int pki_tls_accept(int fd, const uint8_t *key, size_t key_size, struct wendy_conf_span cert,
-                   struct wendy_conf_span roots, const char *tenant, wendy_pki_connection **out,
-                   int64_t deadline);
+                   struct wendy_conf_span roots, struct wendy_conf_span lite_authority,
+                   const char *tenant, wendy_pki_connection **out, int64_t deadline);
 int pki_tls_accept_stream(const struct wendy_pki_stream *stream, const uint8_t *key,
                           size_t key_size, struct wendy_conf_span cert,
-                          struct wendy_conf_span roots, const char *tenant,
-                          wendy_pki_connection **out, int64_t deadline);
+                          struct wendy_conf_span roots, struct wendy_conf_span lite_authority,
+                          const char *tenant, wendy_pki_connection **out, int64_t deadline);
 int pki_tls_accept_lan(int fd, const uint8_t *key, size_t key_size, struct wendy_conf_span cert,
-                       struct wendy_conf_span roots, const char *tenant, wendy_pki_connection **out,
-                       int64_t deadline);
+                       struct wendy_conf_span roots, struct wendy_conf_span lite_authority,
+                       const char *tenant, wendy_pki_connection **out, int64_t deadline);
 int pki_tls_accept_lite(int fd, const uint8_t *key, size_t key_size, struct wendy_conf_span cert,
                        struct wendy_conf_span roots, const char *tenant,
                        wendy_pki_connection **out, int64_t deadline);
@@ -241,6 +250,10 @@ struct pki_tls_owned_identity {
     size_t trust_capacity;
     uint8_t *lite_issuer_der;
     size_t lite_issuer_size;
+    /* Optional pinned Lite Operator Authority DER for operator accept paths.
+     * Borrowed: read only during the synchronous TLS setup. */
+    const uint8_t *lite_authority;
+    size_t lite_authority_size;
     /* Nonzero requests full verification of the consumed parsed identity. */
     time_t verify_at;
     time_t certificate_floor;

@@ -79,7 +79,8 @@ func main() {
 		u, err := url.Parse(uri)
 		must(err)
 		template := &x509.Certificate{SignatureAlgorithm: signature, SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: name}, NotBefore: time.Now().Add(-time.Hour), NotAfter: expiry, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: usages, DNSNames: []string{"localhost"}, URIs: []*url.URL{u}}
-		if (strings.HasPrefix(name, "lite-") && name != "lite-unmarked") || strings.Contains(name, "lite-marked") {
+		pinnedLite := strings.Contains(name, "pinned-lite") && !strings.Contains(name, "unmarked")
+		if (strings.HasPrefix(name, "lite-") && name != "lite-unmarked") || strings.Contains(name, "lite-marked") || pinnedLite {
 			template.UnknownExtKeyUsage = []asn1.ObjectIdentifier{{1, 3, 6, 1, 4, 1, 65441, 1, 9}}
 		}
 		switch name {
@@ -113,18 +114,23 @@ func main() {
 		"lan-device-ca", "lan-device-duplicate-uri", "lan-device-extra-uri", "lan-device-missing-uri",
 		"lan-device-expired", "lan-device-future", "lan-device-untrusted", "lan-device-tampered", "lan-no-client",
 		"lite-valid", "lite-wrong-role", "lite-wrong-tenant", "lite-unmarked", "lite-extra-eku", "lite-untrusted", "lite-primary-operator", "lite-lan-device",
-		"stream-valid", "stream-lite-marked-operator", "stream-lite-marked-operator-extra-eku", "stream-wrong-tenant", "stream-device", "stream-no-client", "stream-expired", "stream-untrusted", "stream-tls12", "stream-timeout"}
+		"stream-valid", "stream-lite-marked-operator", "stream-lite-marked-operator-extra-eku", "stream-wrong-tenant", "stream-device", "stream-no-client", "stream-expired", "stream-untrusted", "stream-tls12", "stream-timeout",
+		// LAN and BLE also trust the pinned Lite Operator Authority. Its chain
+		// selects the Lite leaf profile; a device-root chain keeps the primary one.
+		"lan-pinned-lite-operator", "lan-pinned-lite-unmarked", "lan-pinned-lite-extra-eku", "lan-pinned-lite-device",
+		"lan-pinned-lite-wrong-tenant", "lan-pinned-lite-no-pin", "lan-pinned-operator", "lan-pinned-device",
+		"lan-pinned-root-lite-marked", "stream-pinned-lite-operator", "stream-pinned-lite-unmarked"}
 	if os.Getenv("WENDY_TLS_OWNED_ONLY") != "" { cases = nil }
 	for _, name := range cases {
 		expiry := time.Now().Add(time.Hour)
 		usages := []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}
 		uri := tenant + "operator/11111111-1111-4111-8111-111111111111"
 		issuer := rootKey
-		if strings.HasPrefix(name, "lan-device") || name == "relay-device-client" {
+		if strings.HasPrefix(name, "lan-device") || name == "relay-device-client" || name == "lan-pinned-device" || name == "lan-pinned-lite-device" {
 			uri = tenant + "device/consumer-agent"
 		}
 		parent := root
-		if strings.HasPrefix(name, "lite-") && name != "lite-primary-operator" {
+		if (strings.HasPrefix(name, "lite-") && name != "lite-primary-operator") || strings.Contains(name, "pinned-lite") {
 			issuer, parent = liteRootKey, &liteRoot
 		}
 		var chain [][]byte
@@ -158,7 +164,7 @@ func main() {
 			expiry = time.Now().Add(90 * time.Second)
 		case "expired", "lan-device-expired", "stream-expired":
 			expiry = time.Now().Add(-time.Minute)
-		case "wrong-tenant", "lan-device-wrong-tenant", "lite-wrong-tenant", "stream-wrong-tenant":
+		case "wrong-tenant", "lan-device-wrong-tenant", "lite-wrong-tenant", "stream-wrong-tenant", "lan-pinned-lite-wrong-tenant":
 			uri = strings.Replace(uri, "2558fd76", "3558fd76", 1)
 		case "wrong-role", "lite-wrong-role", "lite-lan-device", "stream-device":
 			uri = tenant + "device/00000000-0000-4000-8000-000000000004"
@@ -166,7 +172,7 @@ func main() {
 			usages = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
 		case "lan-device-missing-eku":
 			usages = nil
-		case "lite-extra-eku", "lan-lite-marked-operator-extra-eku", "stream-lite-marked-operator-extra-eku":
+		case "lite-extra-eku", "lan-lite-marked-operator-extra-eku", "stream-lite-marked-operator-extra-eku", "lan-pinned-lite-extra-eku":
 			usages = []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth}
 		case "untrusted", "lan-device-untrusted", "lite-untrusted", "stream-untrusted":
 			issuer, err = newIssuer()
@@ -196,6 +202,12 @@ func main() {
 		}
 		if name == "lite-valid" || name == "stream-valid" {
 			mode = "valid"
+		}
+		switch name {
+		case "lan-pinned-lite-operator", "lan-pinned-operator", "stream-pinned-lite-operator":
+			mode = "valid"
+		case "lan-pinned-device":
+			mode = "valid-device"
 		}
 		args := []string{filepath.Join(directory, "key.der"), filepath.Join(directory, "server.pem"), filepath.Join(directory, "root.pem"), mode}
 		var grant []byte
@@ -296,6 +308,9 @@ func main() {
 		}
 		cmd := exec.Command(os.Args[1], args...)
 		cmd.Stderr = os.Stderr
+		if strings.Contains(name, "-pinned-") && name != "lan-pinned-lite-no-pin" {
+			cmd.Env = append(os.Environ(), "WENDY_TLS_LITE_AUTHORITY="+filepath.Join(directory, "lite-root.pem"))
+		}
 		stdout, err := cmd.StdoutPipe()
 		must(err)
 		must(cmd.Start())
@@ -453,6 +468,10 @@ func main() {
 	fmt.Printf("PASS %s outbound-short-writes chain_bytes=%d certificates=%d cipher=%s\n", profile, chainBytes, len(chain), tls.CipherSuiteName(state.CipherSuite))
 	operator, operatorKey, operatorPEM := leaf("large-chain operator", time.Now().Add(time.Hour), []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, tenant+"operator/11111111-1111-4111-8111-111111111111", rootKey, root, 0)
 	exerciseLargeServerStream(directory, profile, pool, operator, chainBytes, len(chain))
+	liteOperator, _, _ := leaf("pinned-lite operator", time.Now().Add(time.Hour), []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, tenant+"operator/11111111-1111-4111-8111-111111111111", liteRootKey, &liteRoot, 0)
+	exercisePinnedLiteStream(directory, profile, pool, liteOperator, "pinned-lite-operator", true)
+	unmarked, _, _ := leaf("pinned-lite-unmarked operator", time.Now().Add(time.Hour), []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, tenant+"operator/11111111-1111-4111-8111-111111111111", liteRootKey, &liteRoot, 0)
+	exercisePinnedLiteStream(directory, profile, pool, unmarked, "pinned-lite-unmarked", false)
 	if os.Getenv("WENDY_TLS_OWNED_ONLY") != "" { return }
 	if profile == "mldsa65" {
 		must(os.WriteFile(filepath.Join(directory, "operator-key.der"), operatorKey, 0600))
@@ -723,6 +742,52 @@ func exerciseLargeServerStream(directory, profile string, roots *x509.CertPool, 
 	}
 	must(command.Wait())
 	fmt.Printf("PASS %s server-stream-short-writes chain_bytes=%d certificates=%d\n", profile, chainBytes, chainLength)
+}
+
+// The same large-chain stream server, also on the owned DER path when
+// WENDY_TLS_OWNED_STREAM is set, with the pinned Lite Operator Authority.
+func exercisePinnedLiteStream(directory, profile string, roots *x509.CertPool, operator tls.Certificate, name string, valid bool) {
+	mode := "stream-reject"
+	if valid {
+		mode = "stream-valid"
+	}
+	command := exec.Command(os.Args[1], filepath.Join(directory, "outbound-key.der"), filepath.Join(directory, "outbound-device.pem"), filepath.Join(directory, "root.pem"), mode)
+	command.Env = append(os.Environ(), "WENDY_TLS_LITE_AUTHORITY="+filepath.Join(directory, "lite-root.pem"))
+	command.Stderr = os.Stderr
+	stdout, err := command.StdoutPipe()
+	must(err)
+	must(command.Start())
+	defer command.Process.Kill()
+	line, err := bufio.NewReader(stdout).ReadString('\n')
+	must(err)
+	raw, err := net.DialTimeout("tcp", "127.0.0.1:"+strings.TrimSpace(line), 3*time.Second)
+	must(err)
+	defer raw.Close()
+	must(raw.SetDeadline(time.Now().Add(4 * time.Second)))
+	client := tls.Client(raw, &tls.Config{
+		MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13,
+		RootCAs: roots, ServerName: "localhost", Certificates: []tls.Certificate{operator},
+	})
+	handshake := client.Handshake()
+	if valid {
+		must(handshake)
+		_, err = client.Write([]byte("hello"))
+		must(err)
+		var reply [5]byte
+		_, err = io.ReadFull(client, reply[:])
+		must(err)
+		if string(reply[:]) != "world" {
+			panic("invalid pinned Lite stream application data")
+		}
+	} else if handshake == nil {
+		var b [1]byte
+		_, _ = client.Read(b[:])
+	}
+	raw.Close()
+	if err = command.Wait(); err != nil {
+		panic(fmt.Sprintf("stream-%s: %v", name, err))
+	}
+	fmt.Println("PASS", profile, "large-stream-"+name)
 }
 
 func exerciseEnrollmentHTTP(directory string, broker tls.Certificate, deviceRoots *x509.CertPool) {

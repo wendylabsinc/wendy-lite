@@ -753,6 +753,10 @@ static int certificate_policy(void *context, mbedtls_x509_crt *cert, int depth,
         if (root->raw.len == cert->raw.len &&
             !memcmp(root->raw.p, cert->raw.p, root->raw.len)) {
             anchor = true;
+            /* Mbed TLS calls this for the trusted anchor first. The first
+             * byte-identical root wins, so a device root with the same bytes
+             * keeps the primary leaf profile. */
+            c->peer_lite_anchor = root == c->lite_anchor;
             break;
         }
     }
@@ -835,6 +839,7 @@ static void release_verified_paths(wendy_pki_connection *c)
     release_session_certificates(c);
     mbedtls_ssl_conf_ca_chain(&c->config, NULL, NULL);
     mbedtls_x509_crt_free(&c->roots);
+    c->lite_anchor = NULL;
     release_mesh_roots(c);
     c->mesh_roots = NULL;
     c->mesh_roots_size = 0;
@@ -2752,9 +2757,11 @@ static int finish_accept_peer(wendy_pki_connection *c, const char *tenant, bool 
         return -1;
     enum wendy_peer_role role = WENDY_PEER_ROLE_NONE;
     if (!wendy_pki_certificate_policy(peer, false)) {
-        if (lite) {
-            /* The relay requires its separate Lite profile; ordinary paths
-             * must never promote that credential to a primary operator. */
+        if (lite || c->peer_lite_anchor) {
+            /* The anchor selects the profile, never the leaf alone. The relay
+             * and a chain that ends at the pinned Lite Operator Authority
+             * require the separate Lite leaf profile. A chain that ends at a
+             * device root uses the primary profile, which refuses Lite leaves. */
             if (!wendy_pki_verify_lite_operator(peer->raw.p, peer->raw.len, tenant))
                 role = WENDY_PEER_ROLE_OPERATOR;
         } else {
@@ -2792,10 +2799,40 @@ static int finish_accept_peer(wendy_pki_connection *c, const char *tenant, bool 
     return 0;
 }
 
+/* Operator accept paths other than the relay also trust the pinned Lite
+ * Operator Authority. Add it after the local identity check and the issuer
+ * hints are prepared, so only the peer chain verification sees it. Failure
+ * keeps the primary trust only. */
+static void add_lite_operator_anchor(wendy_pki_connection *c, struct wendy_conf_span authority)
+{
+    if (!authority.data || !authority.size)
+        return;
+    mbedtls_x509_crt *last = &c->roots;
+    while (last->next)
+        last = last->next;
+    if (!last->raw.len)
+        return;
+    wendy_net_memory_scope_t previous = connection_scope(c);
+    int r = pki_parse_certificate_bundle(&c->roots, authority.data, authority.size, false);
+    mbedtls_x509_crt *added = last->next;
+    if (r || !added || added->next || !added->MBEDTLS_PRIVATE(ca_istrue)) {
+        if (added) {
+            last->next = NULL;
+            mbedtls_x509_crt_free(added);
+            mbedtls_free(added);
+        }
+        ESP_LOGW("wendy_pki", "Lite operator authority not trusted for this session: %d", r);
+    } else {
+        c->lite_anchor = added;
+    }
+    wendy_net_memory_scope_leave(previous);
+}
+
 /* TLS validates the chain, dates and clientAuth usage. LAN may additionally
  * accept a same-tenant device, with its role fixed for the TLS 1.3 session. */
 static int accept_peer(int fd, const uint8_t *key, size_t key_size, struct wendy_conf_span cert,
-                       struct wendy_conf_span roots, const char *tenant, wendy_pki_connection **out,
+                       struct wendy_conf_span roots, struct wendy_conf_span lite_authority,
+                       const char *tenant, wendy_pki_connection **out,
                        int64_t deadline, bool allow_device, bool lite,
                        const struct wendy_pki_stream *stream, struct pki_tls_owned_identity *owned,
                        const char *principal)
@@ -2831,6 +2868,8 @@ static int accept_peer(int fd, const uint8_t *key, size_t key_size, struct wendy
     static const char *const wendycom_alpn[] = {"wendy-com/2", NULL};
     if (configure_mesh_alpn_for_tenant(c, wendycom_alpn, owned ? tenant : NULL, false))
         goto fail;
+    if (!lite)
+        add_lite_operator_anchor(c, lite_authority);
     /* Parsed DER anchors borrow the owned trust bundle through handshake. */
     int r;
     stage = "TLS handshake";
@@ -2857,39 +2896,40 @@ fail:
 }
 
 int pki_tls_accept(int fd, const uint8_t *key, size_t key_size, struct wendy_conf_span cert,
-                   struct wendy_conf_span roots, const char *tenant, wendy_pki_connection **out,
-                   int64_t deadline)
+                   struct wendy_conf_span roots, struct wendy_conf_span lite_authority,
+                   const char *tenant, wendy_pki_connection **out, int64_t deadline)
 {
-    return accept_peer(fd, key, key_size, cert, roots, tenant, out, deadline, false, false, NULL,
-                       NULL, NULL);
+    return accept_peer(fd, key, key_size, cert, roots, lite_authority, tenant, out, deadline,
+                       false, false, NULL, NULL, NULL);
 }
 
 int pki_tls_accept_stream(const struct wendy_pki_stream *stream, const uint8_t *key,
                           size_t key_size, struct wendy_conf_span cert,
-                          struct wendy_conf_span roots, const char *tenant,
-                          wendy_pki_connection **out, int64_t deadline)
+                          struct wendy_conf_span roots, struct wendy_conf_span lite_authority,
+                          const char *tenant, wendy_pki_connection **out, int64_t deadline)
 {
     if (out) *out = NULL;
     if (!stream || wendy_pki_reset_in_progress() || esp_timer_get_time() >= deadline)
         return -1;
-    return accept_peer(-1, key, key_size, cert, roots, tenant, out, deadline, false, false, stream,
-                       NULL, NULL);
+    return accept_peer(-1, key, key_size, cert, roots, lite_authority, tenant, out, deadline,
+                       false, false, stream, NULL, NULL);
 }
 
 int pki_tls_accept_lan(int fd, const uint8_t *key, size_t key_size, struct wendy_conf_span cert,
-                       struct wendy_conf_span roots, const char *tenant, wendy_pki_connection **out,
-                       int64_t deadline)
+                       struct wendy_conf_span roots, struct wendy_conf_span lite_authority,
+                       const char *tenant, wendy_pki_connection **out, int64_t deadline)
 {
-    return accept_peer(fd, key, key_size, cert, roots, tenant, out, deadline, true, false, NULL,
-                       NULL, NULL);
+    return accept_peer(fd, key, key_size, cert, roots, lite_authority, tenant, out, deadline,
+                       true, false, NULL, NULL, NULL);
 }
 
+/* The relay trusts only the Lite Operator Authority, passed as its roots. */
 int pki_tls_accept_lite(int fd, const uint8_t *key, size_t key_size, struct wendy_conf_span cert,
                        struct wendy_conf_span roots, const char *tenant,
                        wendy_pki_connection **out, int64_t deadline)
 {
-    return accept_peer(fd, key, key_size, cert, roots, tenant, out, deadline, false, true, NULL,
-                       NULL, NULL);
+    return accept_peer(fd, key, key_size, cert, roots, (struct wendy_conf_span){0}, tenant, out,
+                       deadline, false, true, NULL, NULL, NULL);
 }
 
 static int accept_owned(int *fd, const struct wendy_pki_stream *stream,
@@ -2917,10 +2957,14 @@ static int accept_owned(int *fd, const struct wendy_pki_stream *stream,
             socket = *fd;
             *fd = -1;
         }
+        /* TLS setup clears owned, so read the borrowed authority first. */
+        struct wendy_conf_span lite_authority = {owned->lite_authority,
+                                                 owned->lite_authority_size};
         result =
             accept_peer(socket, owned->key, owned->key_size,
                         (struct wendy_conf_span){owned->certificate, owned->certificate_size},
-                        roots, tenant, out, deadline, !stream, false, stream, owned, principal);
+                        roots, lite_authority, tenant, out, deadline, !stream, false, stream,
+                        owned, principal);
     }
     if (fd && *fd >= 0) {
         close(*fd);
@@ -3175,6 +3219,8 @@ int pki_tls_agent_begin(const struct wendy_pki_stream *stream, const char *tenan
     snprintf(principal, sizeof principal, "spiffe://wendy.sh/tenant/%s/device/%s", tenant, device);
     owned->input_reserve = 26624;
     owned->reserve_records_first = true;
+    /* TLS setup clears owned, so read the borrowed authority first. */
+    struct wendy_conf_span lite_authority = {owned->lite_authority, owned->lite_authority_size};
     int r = configure(c, 1, owned->key, owned->key_size,
                       (struct wendy_conf_span){owned->certificate, owned->certificate_size}, roots,
                       owned, principal, owned->verify_at, true, owned->read_der != NULL);
@@ -3183,6 +3229,8 @@ int pki_tls_agent_begin(const struct wendy_pki_stream *stream, const char *tenan
     static const char *const wendycom_alpn[] = {"wendy-com/2", NULL};
     if (!r)
         r = configure_mesh_alpn_for_tenant(c, wendycom_alpn, tenant, false);
+    if (!r)
+        add_lite_operator_anchor(c, lite_authority);
     release_identity_input(owned);
     if (r) {
         wendy_pki_close(c);

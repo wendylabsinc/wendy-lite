@@ -375,6 +375,14 @@ int main(int argc, char **argv) {
         free(key); free(cert); free(root);
         return 0;
     }
+    /* Optional pinned Lite Operator Authority, imported to DER like NVS. */
+    size_t pin_size = 0;
+    unsigned char *pin = NULL;
+    if (getenv("WENDY_TLS_LITE_AUTHORITY")) {
+        pin = load(getenv("WENDY_TLS_LITE_AUTHORITY"), &pin_size);
+        import_fixture(&pin, &pin_size);
+    }
+    const struct wendy_conf_span lite_pin = {pin, pin_size};
     int listener = socket(AF_INET, SOCK_STREAM, 0); assert(listener >= 0);
     struct sockaddr_in address = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
     assert(!bind(listener, (struct sockaddr *)&address, sizeof address));
@@ -425,7 +433,9 @@ int main(int argc, char **argv) {
                                                .read_der = fixture_read,
                                                .read_der_range = fixture_range,
                                                .der_context = &source,
-                                               .verify_at = time(NULL)};
+                                               .verify_at = time(NULL),
+                                               .lite_authority = pin,
+                                               .lite_authority_size = pin_size};
         wendy_net_memory_scope_t previous = {0};
         if (getenv("WENDY_TLS_SCOPED_OWNER")) {
             assert(wendy_net_memory_open(&owned_memory, 2 * 1024 * 1024, false));
@@ -450,17 +460,21 @@ int main(int argc, char **argv) {
     } else if (stream_mode) {
         assert(!fcntl(fd, F_SETFL, O_NONBLOCK));
         rc = pki_tls_accept_stream(&stream, key, kn, (struct wendy_conf_span){cert, cn},
-                                   (struct wendy_conf_span){root, rn},
+                                   (struct wendy_conf_span){root, rn}, lite_pin,
                                    "2558fd76-afc7-466e-9613-6b715296a526", &c,
                                    esp_timer_get_time() + 3000000);
+    } else if (lite) {
+        assert(!pin); /* The relay passes its authority as the only root. */
+        rc = pki_tls_accept_lite(fd, key, kn, (struct wendy_conf_span){cert, cn},
+                                 (struct wendy_conf_span){root, rn},
+                                 "2558fd76-afc7-466e-9613-6b715296a526", &c,
+                                 esp_timer_get_time() + 3000000);
     } else {
-        rc = (lite  ? pki_tls_accept_lite
-              : lan ? pki_tls_accept_lan
-                    : pki_tls_accept)(
+        rc = (lan ? pki_tls_accept_lan : pki_tls_accept)(
             fd, key, kn, (struct wendy_conf_span){cert, cn}, (struct wendy_conf_span){root, rn},
-            "2558fd76-afc7-466e-9613-6b715296a526", &c, esp_timer_get_time() + 3000000);
+            lite_pin, "2558fd76-afc7-466e-9613-6b715296a526", &c, esp_timer_get_time() + 3000000);
     }
-    free(key); free(cert); free(root);
+    free(key); free(cert); free(root); free(pin);
     if (!strcmp(mode, "reject") || !strcmp(mode, "timeout")) {
         if (c) wendy_pki_close(c);
         if (stream_mode) {

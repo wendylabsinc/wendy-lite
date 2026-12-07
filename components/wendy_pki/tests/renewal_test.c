@@ -735,7 +735,11 @@ static void test_lite_authority_lifecycle(void)
     assert(lite_accepts == 1); /* No fallback to device roots. */
     assert(wendy_pki_accept(-1, &connection) != ESP_OK);
     assert(wendy_pki_accept_lan(-1, &connection) != ESP_OK);
-    assert(operator_accepts == 1 && lan_accepts == 1);
+    assert(operator_accepts == 1 && lan_accepts == 1); /* No pin: primary trust only. */
+    strcpy(lite_authority, "old-authority-pem");
+    assert(wendy_pki_accept(-1, &connection) != ESP_OK);
+    assert(wendy_pki_accept_lan(-1, &connection) != ESP_OK);
+    assert(operator_accepts == 2 && lan_accepts == 2 && lite_accepts == 1); /* Pin passed. */
 }
 
 static void test_post_issuance_time_and_recovery(void)
@@ -1549,20 +1553,31 @@ int main(int argc, char **argv)
          "lifecycle and local enrollment reset tests passed");
 }
 
+/* Operator paths other than the relay receive the stored Lite pin, if any. */
+static void assert_lite_pin(struct wendy_conf_span pin)
+{
+    if (lite_authority[0])
+        assert(pin.data && pin.size == strlen(lite_authority) &&
+               !memcmp(pin.data, lite_authority, pin.size));
+    else
+        assert(!pin.data && !pin.size);
+}
 int pki_tls_accept(int fd, const uint8_t *key, size_t key_size, struct wendy_conf_span cert,
-                   struct wendy_conf_span roots, const char *tenant, wendy_pki_connection **out,
-                   int64_t deadline)
+                   struct wendy_conf_span roots, struct wendy_conf_span lite_pin,
+                   const char *tenant, wendy_pki_connection **out, int64_t deadline)
 {
     operator_accepts++;
     assert(roots.data == wendy_pki_device_roots_start);
+    assert_lite_pin(lite_pin);
     return -1;
 }
 int pki_tls_accept_lan(int fd, const uint8_t *key, size_t key_size, struct wendy_conf_span cert,
-                       struct wendy_conf_span roots, const char *tenant, wendy_pki_connection **out,
-                       int64_t deadline)
+                       struct wendy_conf_span roots, struct wendy_conf_span lite_pin,
+                       const char *tenant, wendy_pki_connection **out, int64_t deadline)
 {
     lan_accepts++;
     assert(roots.data == wendy_pki_device_roots_start);
+    assert_lite_pin(lite_pin);
     return -1;
 }
 int pki_tls_accept_lite(int fd, const uint8_t *key, size_t key_size, struct wendy_conf_span cert,
@@ -1576,10 +1591,11 @@ int pki_tls_accept_lite(int fd, const uint8_t *key, size_t key_size, struct wend
 }
 int pki_tls_accept_stream(const struct wendy_pki_stream *stream, const uint8_t *key,
                           size_t key_size, struct wendy_conf_span cert,
-                          struct wendy_conf_span roots, const char *tenant,
-                          wendy_pki_connection **out, int64_t deadline)
+                          struct wendy_conf_span roots, struct wendy_conf_span lite_pin,
+                          const char *tenant, wendy_pki_connection **out, int64_t deadline)
 {
     stream_accepts++;
+    assert_lite_pin(lite_pin); /* reset() stores a pin; BLE must receive it. */
     assert(stream->context == &stream_connection && stream->read && stream->write && stream->wait);
     assert(key && key_size == key_der_size && !memcmp(key, key_der, key_size));
     assert(certificate_is(cert, "stored") && !strcmp(tenant, config.tenant_id));
