@@ -367,6 +367,7 @@ void wcom_cmd_set_hosted_companion_delegate(const struct wcom_hosted_companion_d
 void wcom_cmd_set_app_delegate(const struct wcom_app_delegate *delegate)
 {
     _app_delegate = delegate;
+    wcom_stdio_pump_set_attach_handler(delegate ? delegate->on_console_attach : NULL);
 }
 
 // The delegate speaks wcom_sensor_link_result; the protocol speaks

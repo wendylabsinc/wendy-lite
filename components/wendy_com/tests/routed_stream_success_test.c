@@ -91,9 +91,38 @@ static void topology_release(WendyComNetTopologyPage *page)
     wnt_page_release(page);
 }
 
+static int64_t mock_time = 1000;
 int64_t esp_timer_get_time(void)
 {
-    return 1000;
+    return mock_time;
+}
+static unsigned console_attaches;
+static void console_attached(void) { console_attaches++; }
+
+static void test_console_diagnostics(void)
+{
+    static const struct wcom_app_delegate application = {.on_console_attach = console_attached};
+    wcom_cmd_set_app_delegate(&application);
+    assert(wcom_cmd_console_attach(1, 1, 20, true) == WendyComResult_WENDY_COM_RESULT_OK);
+    assert(console_attaches == 1);
+    assert(wcom_cmd_console_attach(1, 1, 20, true) == WendyComResult_WENDY_COM_RESULT_OK);
+    assert(console_attaches == 1); // lease renewal
+    mock_time += 21000;
+    assert(wcom_cmd_console_attach(1, 1, 20, false) == WendyComResult_WENDY_COM_RESULT_OK);
+    assert(console_attaches == 2); // expired session
+    assert(wcom_cmd_console_attach(1, 2, 20, false) == WendyComResult_WENDY_COM_RESULT_OK);
+    assert(console_attaches == 3); // replaced session
+    wcom_cmd_client_disconnected(1);
+    assert(wcom_cmd_console_attach(1, 2, 20, false) == WendyComResult_WENDY_COM_RESULT_OK);
+    assert(console_attaches == 4);
+    wcom_cmd_set_app_delegate(NULL);
+    assert(wcom_cmd_console_attach(2, 3, 20, false) == WendyComResult_WENDY_COM_RESULT_OK);
+    assert(console_attaches == 4);
+    assert(wcom_cmd_console_detach(2, 3) == WendyComResult_WENDY_COM_RESULT_OK);
+    struct wcom_operation *op = atomic_exchange(&_op_queue_head, NULL);
+    assert(op && !op->next);
+    op->func(op);
+    mock_time = 1000;
 }
 
 void wcom_sensor_client_disconnected(int id)
@@ -619,6 +648,7 @@ int main(int argc, char **argv)
         wcom_add_state_change_handler(&agent);
         return usb_mesh_sim(usb_step, argc == 3 ? argv[2] : "");
     }
+    test_console_diagnostics();
     test_sensor_message_limits();
     memset(large_name, 'm', sizeof(large_name) - 1);
     memset(large_payload, 'p', sizeof(large_payload) - 1);

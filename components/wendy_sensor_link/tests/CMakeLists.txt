@@ -11,7 +11,8 @@ target_include_directories(sensor_link_test PRIVATE stubs ../include ../src
 target_compile_options(sensor_link_test PRIVATE -UNDEBUG -Wall -Wextra -Werror
     -Wno-unused-parameter)
 
-foreach(scenario manifest_both manifest_camera_only manifest_microphone_only
+foreach(scenario startup_diagnostics startup_diagnostics_retry startup_sender_diagnostics_retry
+        manifest_both manifest_camera_only manifest_microphone_only
         no_sensors_retry event_group_failure_retry sender_task_failure_retry
         subscription_lifecycle camera_frame_lifetime microphone_frame_lifetime
         stream_begin_failure microphone_start_failure microphone_catches_up

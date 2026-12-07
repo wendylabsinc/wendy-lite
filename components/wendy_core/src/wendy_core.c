@@ -1081,6 +1081,9 @@ esp_err_t wendy_core_init(void)
         .on_get_device_identity = com_get_device_identity,
         .on_get_device_info     = com_get_device_info,
         .on_get_build_info      = com_get_build_info,
+#if WENDY_CORE_SENSOR_LINK
+        .on_console_attach     = wendy_sensor_link_log_startup,
+#endif
     };
     wcom_set_app_delegate(&app_delegate);
 #if WENDY_HOSTED_COMPANION_UPDATE

@@ -22,6 +22,12 @@ static struct {
 } _state;
 
 static bool _kick_queued;
+static void (*_attach_handler)(void);
+
+void wcom_stdio_pump_set_attach_handler(void (*handler)(void))
+{
+    _attach_handler = handler;
+}
 
 // Events share the link tx queue with responses but need their own tx state:
 // a link's header/tx_chunks may be busy with an in-flight response. A single
@@ -194,7 +200,8 @@ WendyComResult wcom_stdio_pump_attach(int client_id, uint32_t event_id, uint32_t
 {
     int64_t deadline_us = duration_ms > 0 ?
         esp_timer_get_time() + (int64_t)duration_ms * 1000 : INT64_MAX; // 0 = forever
-    if (_state.attached && _state.client_id == client_id && _state.event_id == event_id) {
+    if (_state.attached && esp_timer_get_time() < _state.deadline_us &&
+        _state.client_id == client_id && _state.event_id == event_id) {
         _state.deadline_us = deadline_us;
         wcom_stdio_set_blocking(blocking_mode);
         _schedule_pump();
@@ -202,6 +209,9 @@ WendyComResult wcom_stdio_pump_attach(int client_id, uint32_t event_id, uint32_t
     }
     if (_state.attached)
         _detach();
+    // A diagnostic callback must never block the com task on a full ring.
+    wcom_stdio_set_blocking(false);
+    if (_attach_handler) _attach_handler();
     _state.attached = true;
     _state.client_id = client_id;
     _state.event_id = event_id;
