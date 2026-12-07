@@ -68,6 +68,9 @@ int64_t wendy_com_uart_auto_close_delay(wendy_com_uart_t *uart)
 void wcom_stdio_pump_client_disconnected(int id)
 {
 }
+void wcom_stdio_pump_set_attach_handler(void (*handler)(void))
+{
+}
 WendyComResult wcom_stdio_pump_attach(int id, uint32_t event, uint32_t duration, bool blocking)
 {
     assert(event == 77 && duration == 1000 && !blocking);
