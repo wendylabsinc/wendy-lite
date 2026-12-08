@@ -48,6 +48,9 @@ struct wcom_app_delegate {
                                bool *wasm_app_support, bool *native_app_support);
     void (*on_get_build_info)(const char **os_version, const char **build_profile,
                               const char **build_tool);
+    /* Called on the com task for a new console attachment, not lease renewals.
+     * Must not block; may log retained startup diagnostics. */
+    void (*on_console_attach)(void);
 };
 
 struct wcom_hosted_companion_delegate {

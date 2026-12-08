@@ -19,6 +19,9 @@ from that task, not the background capture and encoding time. Dropped waiting
 images are not transport submissions. Delivered FPS, end-to-end latency, and
 memory headroom still need measurement on the board.
 
+Open `wendy device logs --device <source>` to read retained SensorLink startup
+failures, including the sensor or sender and its error name and numeric code.
+
 Boards with a microphone expose camera channel 0/input 0 and microphone channel 1/input 1.
 Each input has its own sender and retains at most one frame until its
 transport completion callback, so the two stream concurrently and can have

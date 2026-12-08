@@ -14,6 +14,25 @@ static const char *TAG = "wendy_sensor_link";
 static bool s_camera_ready;
 static bool s_microphone_ready;
 static bool s_initialized;
+// Startup precedes console capture. Keep results until the next init attempt,
+// so a console opened long after boot can explain missing sensors.
+static bool s_startup_attempted;
+static esp_err_t s_camera_error, s_microphone_error, s_sender_error;
+
+void wendy_sensor_link_log_startup(void)
+{
+    if (!s_startup_attempted) return;
+    if (s_camera_error != ESP_OK)
+        ESP_LOGW(TAG, "SensorLink startup: camera failed: %s (0x%x)",
+                 esp_err_to_name(s_camera_error), (unsigned)s_camera_error);
+    if (s_microphone_error != ESP_OK)
+        ESP_LOGW(TAG, "SensorLink startup: microphone failed: %s (0x%x)",
+                 esp_err_to_name(s_microphone_error), (unsigned)s_microphone_error);
+    if (s_sender_error != ESP_OK)
+        ESP_LOGW(TAG, "SensorLink startup: sender failed: %s (0x%x)",
+                 esp_err_to_name(s_sender_error), (unsigned)s_sender_error);
+}
+
 #if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
 static bool s_vga_ready;
 #endif
@@ -147,7 +166,10 @@ esp_err_t wendy_sensor_link_init(void)
     }
 
     // Reserve internal DMA memory before WiFi and TLS fragment the heap.
+    s_startup_attempted = true;
+    s_sender_error = ESP_OK;
     esp_err_t err = cam_capture_init();
+    s_camera_error = err;
     s_camera_ready = err == ESP_OK;
 #if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
     s_vga_ready = false;
@@ -164,6 +186,7 @@ esp_err_t wendy_sensor_link_init(void)
     }
 
     err = mic_init();
+    s_microphone_error = err;
     s_microphone_ready = err == ESP_OK;
     if (!s_microphone_ready) {
         ESP_LOGW(TAG, "microphone unavailable: %s", esp_err_to_name(err));
@@ -173,6 +196,7 @@ esp_err_t wendy_sensor_link_init(void)
     }
 
     err = cam_loop_init();
+    s_sender_error = err;
     if (err != ESP_OK) {
         // Nothing can stream. Return the DMA memory to device management.
         if (s_camera_ready) {

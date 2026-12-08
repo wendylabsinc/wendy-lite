@@ -38,6 +38,7 @@ static void (*while_frame_pending)(void);
 static unsigned stop_phase;
 static bool stop_by_disconnect;
 static char last_warning[256];
+static char startup_warnings[1024];
 static int64_t mock_now = 123456789;
 static unsigned capture_latency_us, completion_latency_us;
 static bool reject_push, complete_inline, fail_capture_once;
@@ -50,6 +51,10 @@ void sensor_link_test_warning(const char *tag, const char *format, ...)
     va_start(args, format);
     vsnprintf(last_warning, sizeof(last_warning), format, args);
     va_end(args);
+    if (strstr(last_warning, "SensorLink startup:")) {
+        size_t used = strlen(startup_warnings);
+        snprintf(startup_warnings + used, sizeof(startup_warnings) - used, "%s\n", last_warning);
+    }
 }
 
 static enum wcom_sensor_link_result subscribe(int client, uint32_t channel)
@@ -337,6 +342,47 @@ static void test_manifest(bool camera, bool microphone)
     assert(subscribe(7, camera ? 0 : 1) == WCOM_SENSOR_LINK_OK);
 }
 
+static void test_startup_diagnostics(void)
+{
+    wendy_sensor_link_log_startup();
+    assert(!startup_warnings[0]);
+    camera_init_result = ESP_ERR_NOT_FOUND;
+    initialize();
+    // Discard the live boot log; a later console still gets the original code.
+    last_warning[0] = 0;
+    wendy_sensor_link_log_startup();
+    assert(strstr(startup_warnings, "camera failed: injected failure (0x105)"));
+    assert(!strstr(startup_warnings, "microphone") && !strstr(startup_warnings, "sender"));
+    startup_warnings[0] = 0;
+    wendy_sensor_link_log_startup();
+    assert(strstr(startup_warnings, "camera failed:"));
+    assert(camera_inits == 1 && mic_inits == 1);
+    check_manifest(false, true);
+}
+
+static void test_startup_diagnostics_retry(bool sender)
+{
+    if (sender) fail_task = true;
+    else { camera_init_result = ESP_ERR_NOT_FOUND; mic_init_result = ESP_ERR_NO_MEM; }
+    assert(wendy_sensor_link_init() != ESP_OK);
+    wendy_sensor_link_log_startup();
+    if (sender) {
+        assert(strstr(startup_warnings, "sender failed: injected failure (0x101)"));
+        assert(!strstr(startup_warnings, "camera") && !strstr(startup_warnings, "microphone"));
+    } else {
+        assert(strstr(startup_warnings, "camera failed: injected failure (0x105)"));
+        assert(strstr(startup_warnings, "microphone failed: injected failure (0x101)"));
+        assert(!strstr(startup_warnings, "sender"));
+    }
+    camera_init_result = mic_init_result = ESP_OK;
+    fail_task = false;
+    assert(wendy_sensor_link_init() == ESP_OK);
+    check_manifest(true, true);
+    startup_warnings[0] = 0;
+    wendy_sensor_link_log_startup();
+    assert(!startup_warnings[0]);
+}
+
 static void test_no_sensors_retry(void)
 {
     camera_init_result = mic_init_result = ESP_FAIL;
@@ -537,7 +583,10 @@ int main(int argc, char **argv)
 {
     assert(argc == 2);
     const char *scenario = argv[1];
-    if (!strcmp(scenario, "manifest_both")) test_manifest(true, true);
+    if (!strcmp(scenario, "startup_diagnostics")) test_startup_diagnostics();
+    else if (!strcmp(scenario, "startup_diagnostics_retry")) test_startup_diagnostics_retry(false);
+    else if (!strcmp(scenario, "startup_sender_diagnostics_retry")) test_startup_diagnostics_retry(true);
+    else if (!strcmp(scenario, "manifest_both")) test_manifest(true, true);
     else if (!strcmp(scenario, "manifest_camera_only")) test_manifest(true, false);
     else if (!strcmp(scenario, "manifest_microphone_only")) test_manifest(false, true);
     else if (!strcmp(scenario, "no_sensors_retry")) test_no_sensors_retry();

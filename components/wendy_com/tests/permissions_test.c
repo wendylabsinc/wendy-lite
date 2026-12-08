@@ -27,6 +27,7 @@ int64_t esp_timer_get_time(void) { return now_us += tick_us; }
 
 int wendy_com_uart_get_fd(wendy_com_uart_t *uart) { return uart->fd; }
 int64_t wendy_com_uart_auto_close_delay(wendy_com_uart_t *uart) { return -1; }
+void wcom_stdio_pump_set_attach_handler(void (*handler)(void)) {}
 void wcom_stdio_pump_client_disconnected(int id) {}
 void wcom_sensor_client_disconnected(int id) {}
 WendyComResult wcom_stdio_pump_attach(int id, uint32_t event, uint32_t duration, bool blocking)
