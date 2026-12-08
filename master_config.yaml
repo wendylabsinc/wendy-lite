@@ -1011,7 +1011,7 @@ display:
     values:
       ecdsa_p256: ECDSA P-256 (classical)
       ml_dsa: ML-DSA (post-quantum)
-    default: ecdsa_p256
+    default: ml_dsa
 
 # Simulator: the input values of the Wendy Lite simulator firmware, one map
 # per profile of `wendy vm create --profile <profile>` (WendyOS). A profile is
