@@ -356,6 +356,9 @@ wendy device audio list --device wendy-lite:<device-hostname>.local
 wendy device audio listen --device wendy-lite:<device-hostname>.local --id 1
 ```
 
+For a camera on an isolated network, see [Offline camera reconnects](docs/offline-camera-reconnect.md)
+for the authenticated mesh path and the signed-time requirements of a direct LAN pairing.
+
 USB also works with `--device wendy-lite:/dev/cu.usbmodem101`, using your board's
 serial port. Streaming stops on unsubscribe or disconnect. Sensors that fail to
 initialize are omitted from the manifest, and device management still starts.
