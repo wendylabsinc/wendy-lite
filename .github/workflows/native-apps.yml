@@ -11,7 +11,8 @@ jobs:
   # of a firmware build. The firmware configurations are the variants of
   # tests/build-variants/variants.yaml with native_apps: true
   # (check_variants.py, in the Build Variants workflow, checks that they give
-  # app_type native). Each app of APPS is compiled with each of them.
+  # app_type native). Each app of APPS is compiled with each of them, or only
+  # with those of the chips that its line names.
   variants:
     runs-on: ubuntu-latest
     outputs:
@@ -31,8 +32,12 @@ jobs:
         id: matrix
         shell: python
         env:
-          # The folders of native_apps/ to compile, separated by spaces.
-          APPS: blink-rgb
+          # One app per line: its folder in native_apps/, then optionally the
+          # chips (the chip of the variant) to compile it for, separated by
+          # spaces. No chip: all the variants.
+          APPS: |
+            blink-rgb
+            sensorlink-demo-source esp32c6
         run: |
           import json
           import os
@@ -41,17 +46,27 @@ jobs:
 
           with open("tests/build-variants/variants.yaml", encoding="utf-8") as f:
               variants = yaml.safe_load(f)["variants"]
-          include = [
-              {
-                  "app": app,
-                  "combination": v["combination"],
-                  "idf_version": v["idf_version"],
-                  "idf_preview": v["idf_preview"],
-              }
-              for app in os.environ["APPS"].split()
-              for v in variants
-              if v.get("native_apps", False)
-          ]
+          native = [v for v in variants if v.get("native_apps", False)]
+          include = []
+          for line in os.environ["APPS"].splitlines():
+              if not line.strip():
+                  continue
+              app, *chips = line.split()
+              builds = [
+                  {
+                      "app": app,
+                      "combination": v["combination"],
+                      "idf_version": v["idf_version"],
+                      "idf_preview": v["idf_preview"],
+                  }
+                  for v in native
+                  if not chips or v["chip"] in chips
+              ]
+              # Without this, a wrong chip would drop the app silently.
+              if not builds:
+                  print(f"::error::no variant with native_apps: true for the APPS line: {line.strip()}")
+                  raise SystemExit(1)
+              include += builds
           if len(include) > 256:
               print(f"::error::{len(include)} builds, a GitHub matrix has at most 256 jobs")
               raise SystemExit(1)
