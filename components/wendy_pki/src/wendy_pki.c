@@ -51,31 +51,54 @@ static const char *TAG = "wendy_pki";
  * It is an optional allocation: mandatory trust snapshots take precedence.
  * TLS record and handshake limits remain independently configured. */
 #define NATIVE_TLS_INPUT_RESERVE PKI_TLS_INPUT_RESERVE
-/* Historical NVS time is never a lease clock. Only a fresh nonce-bound reply
- * establishes this boot's monotonic anchor, under identity_lock. */
-static time_t mesh_verified_seconds;
-static int64_t mesh_verified_monotonic_us;
-static uint64_t mesh_verified_generation;
+/* Shared signed-time anchor for this boot. A verified nonce-bound reply sets
+ * it under identity_lock. The saved NVS floor is a separate bootstrap bound. */
+static time_t verified_time_seconds;
+static int64_t verified_time_monotonic_us;
+static uint64_t verified_time_generation;
+static struct wendy_pki_certificate_time lan_certificate_clock;
+
+/* Called under identity_lock after applying a verified reply. Keep the raw
+ * proof for freshness checks. A delayed reply can refresh that proof while
+ * the LAN clock continues from its earlier anchor. */
+static void record_verified_time(time_t when, uint64_t generation)
+{
+    int64_t received_us = esp_timer_get_time();
+    verified_time_seconds = when;
+    verified_time_monotonic_us = received_us;
+    verified_time_generation = generation;
+
+    time_t lan_now = wendy_pki_certificate_now(&lan_certificate_clock, received_us, 0);
+    if (!lan_certificate_clock.seconds || lan_certificate_clock.generation != generation ||
+        (lan_now > 0 && when > lan_now)) {
+        lan_certificate_clock = (struct wendy_pki_certificate_time){
+            .seconds = when,
+            .monotonic_us = received_us,
+            .generation = generation,
+        };
+    }
+    wendy_pki_certificate_mark_certain(generation);
+    pki_clock_observation_publish_proof(generation, when, received_us);
+}
+
+static bool verified_time_is_recent(void)
+{
+    int64_t age = esp_timer_get_time() - verified_time_monotonic_us;
+    return verified_time_seconds > 0 && age >= 0 && age < INT64_C(300000000) &&
+           wendy_conf_snapshot_current(verified_time_generation);
+}
+
+/* Wendy Net can use this certificate clock before signed time is available. */
 static struct wendy_pki_certificate_time mesh_certificate_clock;
 static uint64_t mesh_certificate_generation;
-static bool mesh_time_recent(void)
-{
-    int64_t age = esp_timer_get_time() - mesh_verified_monotonic_us;
-    return mesh_verified_seconds > 0 && age >= 0 && age < INT64_C(300000000) &&
-           wendy_conf_snapshot_current(mesh_verified_generation);
-}
 
 /* A direct LAN certificate check only needs the verified clock for this boot
  * and enrollment. The monotonic timer advances it between signed replies. */
-static bool native_accept_clock_ready(bool lan, struct wendy_pki_certificate_time *clock)
+static bool native_accept_clock_ready(bool direct_lan, struct wendy_pki_certificate_time *clock)
 {
-    if (!lan)
-        return mesh_time_recent();
-    *clock = (struct wendy_pki_certificate_time){
-        .seconds = mesh_verified_seconds,
-        .monotonic_us = mesh_verified_monotonic_us,
-        .generation = mesh_verified_generation,
-    };
+    if (!direct_lan)
+        return verified_time_is_recent();
+    *clock = lan_certificate_clock;
     return wendy_pki_certificate_now(clock, esp_timer_get_time(), 0) > 0 &&
            wendy_conf_snapshot_current(clock->generation);
 }
@@ -139,13 +162,12 @@ static struct {
     bool attempted, ready;
     uint64_t next, limit;
 } boot_revisions;
-/* Own identity/time preparation may persist one verified TSA-floor advance
- * per boot. Later proofs advance the RAM high-water; reboot resumes from the
- * first durable advance. No peer routes, proofs or lifecycle events write it. */
+/* Persist at most one verified time-floor advance per boot. Later replies
+ * advance the RAM high-water. Route announcements never advance this floor. */
 static struct {
-    bool loaded, attempted, failed;
+    bool loaded, write_attempted, write_failed;
     int64_t high_water;
-} boot_floor;
+} signed_time_floor_cache;
 bool wendy_pki_reset_in_progress(void) { return atomic_load(&identity_resetting); }
 static void init_identity(void)
 {
@@ -468,9 +490,10 @@ esp_err_t wendy_pki_reset(const char *expected_device_id, const char *nonce_hex)
     wendy_pki_certificate_reset_certainty();
     memset(&mesh_certificate_clock, 0, sizeof mesh_certificate_clock);
     mesh_certificate_generation = 0;
-    mesh_verified_seconds = 0;
-    mesh_verified_monotonic_us = 0;
-    mesh_verified_generation = 0;
+    verified_time_seconds = 0;
+    verified_time_monotonic_us = 0;
+    verified_time_generation = 0;
+    lan_certificate_clock = (struct wendy_pki_certificate_time){0};
     pki_public_certificate_changed();
     result = nvs_set_i64(h, "reset_pending", 1);
     if (result == ESP_OK) result = nvs_commit(h);
@@ -502,19 +525,19 @@ unlock:
     return result;
 }
 
-static int clock_floor(nvs_handle_t h, int64_t *out)
+static int read_signed_time_floor(nvs_handle_t h, int64_t *out)
 {
-    if (boot_floor.failed)
+    if (signed_time_floor_cache.write_failed)
         return -1;
-    if (!boot_floor.loaded) {
+    if (!signed_time_floor_cache.loaded) {
         int64_t floor = 0;
         esp_err_t r = nvs_get_i64(h, "floor", &floor);
         if (r != ESP_OK && r != ESP_ERR_NVS_NOT_FOUND)
             return -1;
-        boot_floor.high_water = floor;
-        boot_floor.loaded = true;
+        signed_time_floor_cache.high_water = floor;
+        signed_time_floor_cache.loaded = true;
     }
-    *out = boot_floor.high_water;
+    *out = signed_time_floor_cache.high_water;
     return 0;
 }
 /* Called only under identity_lock on the existing setup worker. The own
@@ -523,7 +546,7 @@ static int mesh_certificate_prepare(nvs_handle_t h, uint64_t generation,
                                      struct wendy_pki_certificate_time *out)
 {
     int64_t saved;
-    if (!out || clock_floor(h, &saved) || saved < 0)
+    if (!out || read_signed_time_floor(h, &saved) || saved < 0)
         return -1;
     int64_t monotonic = esp_timer_get_time();
     time_t wall = time(NULL), floor = (time_t)saved;
@@ -564,19 +587,19 @@ static int mesh_certificate_sync(struct wendy_pki_mesh_identity *identity, time_
     mesh_certificate_remember(identity->config_generation, &identity->certificate_time);
     return 0;
 }
-static int set_floor(nvs_handle_t h, time_t value)
+static int apply_signed_time_floor(nvs_handle_t h, time_t value)
 {
     int64_t floor;
-    if (clock_floor(h, &floor) || value < floor)
+    if (read_signed_time_floor(h, &floor) || value < floor)
         return -1;
-    if (value > floor && !boot_floor.attempted) {
-        boot_floor.attempted = true;
+    if (value > floor && !signed_time_floor_cache.write_attempted) {
+        signed_time_floor_cache.write_attempted = true;
         if (nvs_set_i64(h, "floor", value) != ESP_OK || nvs_commit(h) != ESP_OK) {
-            boot_floor.failed = true;
+            signed_time_floor_cache.write_failed = true;
             return -1;
         }
     }
-    boot_floor.high_water = value;
+    signed_time_floor_cache.high_water = value;
     time_t current = time(NULL);
     if (value < current)
         value = current;
@@ -590,10 +613,11 @@ esp_err_t wendy_pki_sync_time(const char *server, const uint8_t *reply, size_t s
     *synchronized = false; *seconds = 0;
     return ESP_ERR_NOT_SUPPORTED;
 }
-static int seed_clock(nvs_handle_t h, struct wendy_conf_span seed, struct wendy_conf_span roots)
+static int seed_clock_from_saved_time(nvs_handle_t h, struct wendy_conf_span seed,
+                                      struct wendy_conf_span roots)
 {
     int64_t floor = 0;
-    if (clock_floor(h, &floor))
+    if (read_signed_time_floor(h, &floor))
         return -1;
     if (seed.size)
     {
@@ -604,7 +628,7 @@ static int seed_clock(nvs_handle_t h, struct wendy_conf_span seed, struct wendy_
             !wendy_pki_verify_time(seed.data, seed.size, nonce, roots.data,
                                    roots.size, floor, &when))
         {
-            if (set_floor(h, when))
+            if (apply_signed_time_floor(h, when))
                 return -1;
             if (nvs_erase_key(h, "nonce") != ESP_OK || nvs_commit(h) != ESP_OK)
                 return -1;
@@ -613,9 +637,9 @@ static int seed_clock(nvs_handle_t h, struct wendy_conf_span seed, struct wendy_
     }
     if (floor <= 0)
         return -1;
-    /* This historical floor is only sufficient to fetch a fresh signed time.
-     * No enrollment credential or broker session is used until refresh_time succeeds. */
-    return set_floor(h, floor);
+    /* Seed the wall clock for bootstrap. A fresh reply establishes the
+     * signed-time anchor for this boot. */
+    return apply_signed_time_floor(h, floor);
 }
 /* Bounded radio bootstrap. The carrier is untrusted; only the existing TSA
  * signature, nonce and persistent floor authorize a clock update. */
@@ -717,22 +741,17 @@ static int refresh_time_source(nvs_handle_t h, const char *url,
     struct pki_clock_observation_raw before = {0}, after = {0};
     if ((!yield_identity || identity_use_allowed()) &&
         esp_timer_get_time() - started <= 30000000 &&
-        wendy_conf_snapshot_current(data->generation) && !clock_floor(h, &floor) &&
+        wendy_conf_snapshot_current(data->generation) && !read_signed_time_floor(h, &floor) &&
         !wendy_pki_verify_time(response, response_size, nonce, data->tsa_roots.data,
                                data->tsa_roots.size, floor, &when)) {
         if (direct_https)
             before = pki_clock_observation_read_raw();
-        result = set_floor(h, when);
+        result = apply_signed_time_floor(h, when);
         if (direct_https && !result)
             after = pki_clock_observation_read_raw();
     }
     if (!result) {
-        mesh_verified_seconds = when;
-        mesh_verified_monotonic_us = esp_timer_get_time();
-        mesh_verified_generation = data->generation;
-        wendy_pki_certificate_mark_certain(data->generation);
-        pki_clock_observation_publish_proof(data->generation, mesh_verified_seconds,
-                                            mesh_verified_monotonic_us);
+        record_verified_time(when, data->generation);
         if (direct_https) {
             bool sufficient = before.valid && when > 0 && when <= INT64_MAX / INT64_C(1000000) &&
                 before.utc_us >= (int64_t)when * INT64_C(1000000);
@@ -836,7 +855,7 @@ esp_err_t wendy_pki_net_sync_time(const char *host, unsigned port)
         goto done;
     opened = true;
     stage = "clock floor";
-    if (seed_clock(h, data.signed_time, data.tsa_roots))
+    if (seed_clock_from_saved_time(h, data.signed_time, data.tsa_roots))
         goto done;
     stage = "peer timestamp exchange";
     if (refresh_time_peer(h, cfg.time_url, &data, host, port) || !wendy_conf_is_current() ||
@@ -1366,25 +1385,25 @@ static int64_t maintenance_wait_us(void)
 
 /* The relay grant check has no clock tolerance, so a long control connection
  * still needs a correct clock. The cloud task calls this between heartbeats. A
- * recent mesh time can be reused for a due CA refresh. Skip while another
+ * recent signed timestamp can be reused for a due CA refresh. Skip while another
  * identity user is active to limit parallel sockets. */
 static int64_t control_refresh_time(void)
 {
     if (pthread_mutex_trylock(&identity_lock))
         return PEER_CA_RETRY_US;
-    bool recent = mesh_time_recent();
+    bool proof_recent = verified_time_is_recent();
     bool peer_ca_due = false;
 #if PKI_REFRESH_PEER_CAS
     peer_ca_due = esp_timer_get_time() >= peer_ca_refresh_at;
 #endif
-    if (identity_use_allowed() && (!recent || peer_ca_due)) {
+    if (identity_use_allowed() && (!proof_recent || peer_ca_due)) {
         WendyConfEnrollment cfg = WendyConfEnrollment_init_zero;
         struct wendy_conf_enrollment_data data = {0};
         nvs_handle_t h;
         if (wendy_conf_copy_enrollment(&cfg, &data) == ESP_OK) {
             if (!validate_config_and_trust(&cfg, &data) && open_identity(&h) == ESP_OK) {
                 int64_t started = esp_timer_get_time();
-                bool reuse_time = recent && data.generation == mesh_verified_generation;
+                bool reuse_time = proof_recent && data.generation == verified_time_generation;
                 int failed = reuse_time ? 0 : refresh_time(h, cfg.time_url, &data);
 #if PKI_REFRESH_PEER_CAS
                 if (!failed && peer_ca_due) {
@@ -1459,7 +1478,8 @@ static esp_err_t connect_identity(wendy_pki_connection **connection)
     char principal[160];
     snprintf(principal, sizeof principal, "spiffe://wendy.sh/tenant/%s/device/%s", cfg.tenant_id,
              cfg.device_id);
-    if (seed_clock(h, data.signed_time, data.tsa_roots) || refresh_time(h, cfg.time_url, &data))
+    if (seed_clock_from_saved_time(h, data.signed_time, data.tsa_roots) ||
+        refresh_time(h, cfg.time_url, &data))
     {
         ESP_LOGE(TAG, "verified current PKI time unavailable; cloud connection held");
         goto done;
@@ -1665,10 +1685,10 @@ static esp_err_t accept_identity_peer(int fd, wendy_pki_connection **connection,
 #else
     bool consume_native = false;
 #endif
-    bool native_lan = consume_native && !mesh_scope && !stream;
+    bool direct_lan = consume_native && !mesh_scope && !stream;
     if (consume_native && !mesh_scope) {
         stage = "trusted clock";
-        bool clock_ready = native_accept_clock_ready(native_lan, &certificate_clock);
+        bool clock_ready = native_accept_clock_ready(direct_lan, &certificate_clock);
         if (async && !clock_ready) {
             result = ESP_ERR_TIMEOUT;
             goto done;
@@ -1682,7 +1702,7 @@ static esp_err_t accept_identity_peer(int fd, wendy_pki_connection **connection,
                 validate_config_and_trust(&cfg, &data) || open_identity(&h) != ESP_OK)
                 goto done;
             opened = true;
-            if (seed_clock(h, data.signed_time, data.tsa_roots) ||
+            if (seed_clock_from_saved_time(h, data.signed_time, data.tsa_roots) ||
                 refresh_time(h, cfg.time_url, &data) || !wendy_conf_is_current() ||
                 wendy_pki_reset_in_progress())
                 goto done;
@@ -1709,7 +1729,7 @@ static esp_err_t accept_identity_peer(int fd, wendy_pki_connection **connection,
         /* Reset/configuration may have changed while identity was unlocked.
          * Do not start another HTTPS bootstrap while holding this workspace. */
         if (!identity_use_allowed() ||
-            !native_accept_clock_ready(native_lan, &certificate_clock)) {
+            !native_accept_clock_ready(direct_lan, &certificate_clock)) {
             result = ESP_ERR_TIMEOUT;
             goto done;
         }
@@ -1812,7 +1832,7 @@ static esp_err_t accept_identity_peer(int fd, wendy_pki_connection **connection,
 #if CONFIG_WENDY_NET_PEER
     if (consume_native) {
         time_t verify_at = mesh_scope ? certificate_clock.seconds : time(NULL);
-        if (native_lan) {
+        if (direct_lan) {
             if (certificate_clock.generation != data.generation ||
                 !wendy_conf_snapshot_current(data.generation))
                 goto done;
@@ -1834,7 +1854,7 @@ static esp_err_t accept_identity_peer(int fd, wendy_pki_connection **connection,
             .certificate = (char *)cert,
             .certificate_size = cert_size,
             .verify_at = verify_at,
-            .lan_certificate_clock = native_lan ? &certificate_clock : NULL,
+            .lan_certificate_clock = direct_lan ? &certificate_clock : NULL,
             .certificate_floor = certificate_clock.floor,
             .mesh_certificate_policy = mesh_scope,
             .boot_uncertain = certificate_clock.uncertain,
@@ -1918,9 +1938,9 @@ static esp_err_t accept_identity_peer(int fd, wendy_pki_connection **connection,
     if (!accepted) {
         (*connection)->device_expires = expires;
         int64_t now_us = esp_timer_get_time();
-        time_t now = native_lan ? wendy_pki_certificate_now(&certificate_clock, now_us, 0)
+        time_t now = direct_lan ? wendy_pki_certificate_now(&certificate_clock, now_us, 0)
                                : time(NULL);
-        if ((!native_lan || (now > 0 && wendy_conf_snapshot_current(data.generation))) &&
+        if ((!direct_lan || (now > 0 && wendy_conf_snapshot_current(data.generation))) &&
             !pki_limit_session(*connection, now, now_us) &&
             (!trust || (!wendy_pki_sha256((uint8_t *)principal, strlen(principal),
                                           (*connection)->device_hash) &&
@@ -2396,9 +2416,9 @@ static esp_err_t mesh_connect(const char *host, unsigned port, const char *route
     identity->certificate_expires = expires;
     identity->certificate_time = (*connection)->certificate_time;
     mesh_certificate_remember(data.generation, &identity->certificate_time);
-    if (mesh_verified_generation == data.generation) {
-        identity->verified_seconds = mesh_verified_seconds;
-        identity->verified_monotonic_us = mesh_verified_monotonic_us;
+    if (verified_time_generation == data.generation) {
+        identity->verified_seconds = verified_time_seconds;
+        identity->verified_monotonic_us = verified_time_monotonic_us;
     }
     identity->config_generation = data.generation;
     (*connection)->device_expires = expires;
@@ -2612,9 +2632,9 @@ int wendy_pki_net_time_status(void)
 {
     if (pthread_mutex_trylock(&identity_lock))
         return -1;
-    int recent = !wendy_pki_reset_in_progress() && mesh_time_recent();
+    int proof_recent = !wendy_pki_reset_in_progress() && verified_time_is_recent();
     pthread_mutex_unlock(&identity_lock);
-    return recent;
+    return proof_recent;
 }
 esp_err_t wendy_pki_net_bootstrap_time(const struct wendy_pki_stream *stream)
 {
@@ -2629,7 +2649,7 @@ esp_err_t wendy_pki_net_bootstrap_time(const struct wendy_pki_stream *stream)
         select_time_trust(&config, &trust, true) || open_identity(&handle) != ESP_OK)
         goto done;
     opened = true;
-    if (seed_clock(handle, trust.signed_time, trust.tsa_roots) ||
+    if (seed_clock_from_saved_time(handle, trust.signed_time, trust.tsa_roots) ||
         refresh_time_source(handle, config.time_url, &trust, stream, NULL, false) ||
         !wendy_conf_snapshot_current(trust.generation) || wendy_pki_reset_in_progress())
         goto done;
@@ -2840,22 +2860,17 @@ esp_err_t wendy_pki_net_time_reply(struct wendy_pki_mesh_identity *identity,
         select_time_trust(&config, &trust, false) || open_identity(&handle) != ESP_OK)
         goto done;
     opened = true;
-    if (clock_floor(handle, &floor) ||
+    if (read_signed_time_floor(handle, &floor) ||
         wendy_pki_verify_time(reply, size, nonce, trust.tsa_roots.data, trust.tsa_roots.size, floor,
                               &when) ||
         identity->certificate_expires <= when + 30 ||
         !wendy_conf_snapshot_current(trust.generation) ||
-        esp_timer_get_time() - started > INT64_C(30000000) || set_floor(handle, when))
+        esp_timer_get_time() - started > INT64_C(30000000) || apply_signed_time_floor(handle, when))
         goto done;
-    mesh_verified_seconds = when;
-    mesh_verified_monotonic_us = esp_timer_get_time();
-    mesh_verified_generation = trust.generation;
-    wendy_pki_certificate_mark_certain(trust.generation);
-    pki_clock_observation_publish_proof(trust.generation, mesh_verified_seconds,
-                                        mesh_verified_monotonic_us);
+    record_verified_time(when, trust.generation);
     identity->verified_seconds = when;
-    identity->verified_monotonic_us = mesh_verified_monotonic_us;
-    if (mesh_certificate_sync(identity, when, mesh_verified_monotonic_us))
+    identity->verified_monotonic_us = verified_time_monotonic_us;
+    if (mesh_certificate_sync(identity, when, verified_time_monotonic_us))
         goto done;
     result = ESP_OK;
 done:
@@ -2888,19 +2903,20 @@ esp_err_t wendy_pki_net_refresh_time(struct wendy_pki_mesh_identity *identity,
     /* Two carriers usually renew together. Reuse a newer already verified
      * proof from this same generation rather than issuing duplicate HTTPS
      * requests; each carrier still applies its own original lifetime bound. */
-    bool newer = mesh_time_recent() && mesh_verified_generation == data.generation &&
-                 mesh_verified_monotonic_us > identity->verified_monotonic_us;
-    if (!newer) {
-    (void)relay_host;
+    bool newer_proof = verified_time_is_recent() &&
+                       verified_time_generation == data.generation &&
+                       verified_time_monotonic_us > identity->verified_monotonic_us;
+    if (!newer_proof) {
+        (void)relay_host;
         if (refresh_time_source(h, cfg.time_url, &data, NULL, NULL, true))
-        goto done;
+            goto done;
     }
     if (!wendy_conf_is_current() || wendy_pki_reset_in_progress() ||
-        identity->certificate_expires <= mesh_verified_seconds + 30)
+        identity->certificate_expires <= verified_time_seconds + 30)
         goto done;
-    identity->verified_seconds = mesh_verified_seconds;
-    identity->verified_monotonic_us = mesh_verified_monotonic_us;
-    if (mesh_certificate_sync(identity, mesh_verified_seconds, mesh_verified_monotonic_us))
+    identity->verified_seconds = verified_time_seconds;
+    identity->verified_monotonic_us = verified_time_monotonic_us;
+    if (mesh_certificate_sync(identity, verified_time_seconds, verified_time_monotonic_us))
         goto done;
     result = ESP_OK;
 done:
@@ -2923,9 +2939,9 @@ esp_err_t wendy_pki_net_apply_time(wendy_pki_connection *connection,
     int64_t now = esp_timer_get_time();
     esp_err_t result = ESP_FAIL;
     if (identity_use_allowed() && wendy_conf_snapshot_current(identity->config_generation) &&
-        identity->config_generation == mesh_verified_generation &&
-        identity->verified_seconds == mesh_verified_seconds &&
-        identity->verified_monotonic_us == mesh_verified_monotonic_us &&
+        identity->config_generation == verified_time_generation &&
+        identity->verified_seconds == verified_time_seconds &&
+        identity->verified_monotonic_us == verified_time_monotonic_us &&
         !pki_net_apply_time(connection, identity, now))
         result = ESP_OK;
     pthread_mutex_unlock(&identity_lock);
