@@ -49,6 +49,9 @@ static struct wcom_sensor_descriptor video_descriptor(uint32_t channel, const ch
             .codec = wendy_lite_sensorlink_VideoFormat_Codec_MJPEG,
             .width = width,
             .height = height,
+#if CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
+            .nominal_horizontal_fov_deg = cam_capture_nominal_horizontal_fov_deg(),
+#endif
         },
     };
 }

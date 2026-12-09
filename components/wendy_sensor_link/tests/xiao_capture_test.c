@@ -64,6 +64,7 @@ static void assert_primary_dimensions(uint32_t expected_width, uint32_t expected
 int main(int argc, char **argv)
 {
     assert(argc == 2);
+    sensor.id.PID = OV3660_PID;
     if (strcmp(argv[1], "boot_fallback") == 0) {
         failed_mode = FRAMESIZE_5MP;
         assert(cam_capture_init() == ESP_OK);
@@ -83,6 +84,8 @@ int main(int argc, char **argv)
         assert(configure_count == 4 && sensor.status.framesize == FRAMESIZE_VGA);
         assert_primary_dimensions(2048, 1536);
     }
+    assert(cam_capture_nominal_horizontal_fov_deg() == 85);
     cam_capture_deinit();
     assert(!camera_open);
+    assert(cam_capture_nominal_horizontal_fov_deg() == 0);
 }

@@ -334,7 +334,11 @@ On the ESP32-S31, add `--preview` after `idf.py`, as in the
 ## SensorLink
 
 The Seeed Studio XIAO ESP32S3 Sense board streams its camera and its
-microphone over SensorLink. Channel 0 streams 800×600 MJPEG video. Channel 1
+microphone over SensorLink. Channel 0 streams MJPEG at the detected sensor's
+maximum supported resolution, or at 640×480 if startup at maximum resolution
+fails. When channel 0 offers a higher resolution, channel 2 offers 640×480 on
+the same input. Both camera modes report the stock lens's estimated horizontal
+field of view when known. Channel 1
 streams signed 16-bit little-endian PCM audio at 16 kHz, mono, in chunks of
 20 ms or more. The two are separate inputs and can stream at the same time,
 to one client or to two.

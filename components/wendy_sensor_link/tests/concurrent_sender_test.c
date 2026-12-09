@@ -163,6 +163,7 @@ void cam_capture_primary_dimensions(uint32_t *width, uint32_t *height)
     *width = 2048;
     *height = 1536;
 }
+float cam_capture_nominal_horizontal_fov_deg(void) { return 85.0f; }
 esp_err_t cam_capture_select_mode(bool vga)
 {
     pthread_mutex_lock(&state_lock);
@@ -391,6 +392,9 @@ static void concurrent(void)
     cam_capture_primary_dimensions(&width, &height);
     assert(sensors[0].format.video.width == width);
     assert(sensors[0].format.video.height == height);
+#if !CONFIG_WENDY_SENSOR_LINK_XIAO_ESP32S3
+    assert(sensors[0].format.video.nominal_horizontal_fov_deg == 0);
+#endif
     assert(sensors[0].input_id == 0 && sensors[1].input_id == 1);
     assert(sensors[1].format.audio.channels == MIC_CHANNELS);
     uint32_t pair[] = {0, 1};
@@ -449,6 +453,8 @@ static void modes(void)
     assert(sensors[0].input_id == sensors[2].input_id && sensors[0].input_id != sensors[1].input_id);
     assert(sensors[0].format.video.width == 2048 && sensors[0].format.video.height == 1536);
     assert(sensors[2].format.video.width == 640 && sensors[2].format.video.height == 480);
+    assert(sensors[0].format.video.nominal_horizontal_fov_deg == 85);
+    assert(sensors[2].format.video.nominal_horizontal_fov_deg == 85);
 
     uint32_t camera_modes[] = {CAM_CHANNEL_PRIMARY, CAM_CHANNEL_VGA};
     assert(subscribe_many(7, camera_modes, 2) == WCOM_SENSOR_LINK_FAIL);
