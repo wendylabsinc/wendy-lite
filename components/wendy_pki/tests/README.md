@@ -81,9 +81,10 @@ rejection of non-CA intermediates, missing keyCertSign usage, path-length
 violations, expired intermediates, and SHA-1 leaf signatures. Relay cases send the
 WLG3 layout through authenticated TLS, reject a validly signed WLG2 record, reject another key for the
 same operator URI, and enforce independent presentation and session deadlines.
-They cover both certificate expiry caps, legacy/truncated/expired grants and
-presentation windows over 60 seconds. The valid handoff case exchanges
-close_notify and then transfers raw bytes on the preserved TCP socket.
+They cover both certificate expiry caps, legacy/truncated/expired grants,
+grants issued ahead of the device clock and presentation windows over 60
+seconds. The valid handoff case exchanges close_notify and then transfers raw
+bytes on the preserved TCP socket.
 LAN cases also accept same-tenant device clients and assert the verified peer
 role. They reject wrong tenants, malformed or ambiguous identities, missing
 clientAuth, CA leaves, invalid dates, untrusted issuers, and signature tampering.

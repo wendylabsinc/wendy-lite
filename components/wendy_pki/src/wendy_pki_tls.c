@@ -3182,7 +3182,8 @@ int pki_relay_grant(wendy_pki_connection *c, const struct wendy_lite_trust *trus
     if (expires > (uint64_t)c->device_expires) expires = (uint64_t)c->device_expires;
     if (expires > (uint64_t)c->operator_expires) expires = (uint64_t)c->operator_expires;
     int64_t remaining = (int64_t)expires - (int64_t)time(NULL);
-    if (remaining <= 0 || remaining > 1800) goto done;
+    if (remaining <= 0) goto done;
+    if (remaining > 1800) remaining = 1800; /* issued_at may be ahead of the clock */
     c->relay_expires_us = esp_timer_get_time() + remaining * 1000000;
     if (write_all(c, "WLA2", 4, deadline)) goto done;
     result = 0;

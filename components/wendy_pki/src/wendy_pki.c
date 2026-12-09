@@ -1349,9 +1349,10 @@ static int64_t maintenance_wait_us(void)
     return PEER_CA_REFRESH_US;
 }
 
-/* The relay grant check has no clock tolerance, so a long control connection
- * still needs a correct clock. The cloud task calls this between heartbeats. A
- * recent mesh time can be reused for a due CA refresh. Skip while another
+/* The relay grant check tolerates a clock up to 60 seconds slow and none on
+ * expiry, so a long control connection still needs a correct clock. The cloud
+ * task calls this between heartbeats. A recent mesh time can be reused for a
+ * due CA refresh. Skip while another
  * identity user is active to limit parallel sockets. */
 static int64_t control_refresh_time(void)
 {
