@@ -181,8 +181,8 @@ idf.py build
 | `chain_algorithm` | `ecdsa_p256`, `ml_dsa` | The signature algorithm of the device certificate chain: ECDSA P-256 (classical) or ML-DSA (post-quantum). On a board without PSRAM, `ml_dsa` gives a warning. |
 
 Give each value that the board does not set. There are no default values. The
-firmware stores the values that you give (`CONFIG_WENDY_BUILD_PROFILE`), and
-the device reports them to the Wendy CLI.
+firmware stores the values that you give (`CONFIG_WENDY_BUILD_PROFILE`) and
+the board (`CONFIG_WENDY_BOARD`), and the device reports them to the Wendy CLI.
 
 #### Boards
 

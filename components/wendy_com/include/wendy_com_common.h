@@ -45,7 +45,8 @@ struct wcom_app_delegate {
                                    const char **enrolled_device_id);
     void (*on_get_device_info)(const char **os, const char **os_version,
                                const char **cpu_architecture, const char **target,
-                               bool *wasm_app_support, bool *native_app_support);
+                               const char **board, bool *wasm_app_support,
+                               bool *native_app_support);
     void (*on_get_build_info)(const char **os_version, const char **build_profile,
                               const char **build_tool);
     /* Called on the com task for a new console attachment, not lease renewals.

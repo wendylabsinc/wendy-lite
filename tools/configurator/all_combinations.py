@@ -28,8 +28,9 @@ combination.
 
 Variants. The OK combinations that give the same result make one variant. The
 same result is the same chip, idf_version, idf_preview and the same sdkconfig
-lines, in the same order. CONFIG_WENDY_BUILD_PROFILE (the input values) and
-CONFIG_WENDY_VERSION are not part of the result. For example,
+lines, in the same order. CONFIG_WENDY_BUILD_PROFILE (the input values),
+CONFIG_WENDY_BOARD (the board value) and CONFIG_WENDY_VERSION are not part of
+the result. For example,
 board=esp32c6_devkit_m_1 gives the same firmware as board=custom with
 chip=esp32c6 and flash_size=4MiB. The main combination of a variant is the one
 with the fewest input values (on a tie, the first one). The other combinations
