@@ -1179,22 +1179,31 @@ static void test_mesh_certificate_clock(void)
 static void test_signed_clock_generation(void)
 {
     reset();
+    struct wendy_pki_certificate_time lan_clock = {0};
     snapshot_generation = 7;
+    assert(!native_accept_clock_ready(true, &lan_clock)); /* Flash floor alone. */
     mesh_verified_generation = 7;
     mesh_verified_seconds = signed_now;
     mesh_verified_monotonic_us = 0;
     assert(mesh_time_recent());
+    assert(native_accept_clock_ready(true, &lan_clock));
     monotonic_us = INT64_C(300000000);
     assert(!mesh_time_recent());
+    assert(!native_accept_clock_ready(false, &lan_clock));
+    assert(native_accept_clock_ready(true, &lan_clock));
+    assert(wendy_pki_certificate_now(&lan_clock, monotonic_us, 0) == signed_now + 300);
     monotonic_us = 0;
     snapshot_generation = 8;
     assert(!mesh_time_recent());
+    assert(!native_accept_clock_ready(true, &lan_clock));
     snapshot_generation = 7;
     config_cleared = true;
     assert(!mesh_time_recent());
+    assert(!native_accept_clock_ready(true, &lan_clock));
     config_cleared = false;
     monotonic_us = -1;
     assert(!mesh_time_recent());
+    assert(!native_accept_clock_ready(true, &lan_clock));
     mesh_verified_seconds = 0;
     mesh_verified_monotonic_us = 0;
     mesh_verified_generation = 0;

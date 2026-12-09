@@ -66,7 +66,7 @@ struct wendy_pki_connection
     enum wendy_peer_role peer_role;
     uint8_t device_hash[32], operator_hash[32], operator_spki_hash[32];
     struct wendy_pki_certificate_time certificate_time;
-    bool mesh_certificate_policy;
+    bool mesh_certificate_policy, lan_certificate_policy;
     time_t device_not_before, operator_not_before;
     time_t device_signing_not_before, operator_signing_not_before;
     time_t operator_issuer_not_before;
@@ -256,6 +256,8 @@ struct pki_tls_owned_identity {
     size_t lite_authority_size;
     /* Nonzero requests full verification of the consumed parsed identity. */
     time_t verify_at;
+    /* Borrowed through TLS setup. LAN uses a verified clock without mesh grace. */
+    const struct wendy_pki_certificate_time *lan_certificate_clock;
     time_t certificate_floor;
     bool mesh_certificate_policy, boot_uncertain;
     uint64_t certificate_generation;

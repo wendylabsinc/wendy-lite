@@ -218,6 +218,13 @@ Unenrolled devices accept anonymous TLS connections over LAN
 and Bluetooth by default. `CONFIG_WENDY_BLE_REQUIRE_MTLS=y` disables anonymous
 Bluetooth access. Enrollment and other configuration changes still require USB/UART.
 
+On Wendy Net-enabled builds, direct LAN authentication needs a verified signed
+timestamp during the current boot. Once verified, the timestamp advances with
+uptime and can be reused by new LAN sessions while the configuration is
+current. The device still checks certificate validity dates on each
+connection. After a cold boot, a board using direct LAN needs access to its
+configured timestamp authority to establish that clock.
+
 BLE and Cloud relay access remain operator-only. Client certificates must have
 exactly one `spiffe://wendy.sh/tenant/<tenant UUID>/operator/<subject>` URI.
 The tenant must match the device certificate's sole `/device/` URI. Service,

@@ -65,6 +65,21 @@ static bool mesh_time_recent(void)
            wendy_conf_snapshot_current(mesh_verified_generation);
 }
 
+/* A direct LAN certificate check only needs the verified clock for this boot
+ * and enrollment. The monotonic timer advances it between signed replies. */
+static bool native_accept_clock_ready(bool lan, struct wendy_pki_certificate_time *clock)
+{
+    if (!lan)
+        return mesh_time_recent();
+    *clock = (struct wendy_pki_certificate_time){
+        .seconds = mesh_verified_seconds,
+        .monotonic_us = mesh_verified_monotonic_us,
+        .generation = mesh_verified_generation,
+    };
+    return wendy_pki_certificate_now(clock, esp_timer_get_time(), 0) > 0 &&
+           wendy_conf_snapshot_current(clock->generation);
+}
+
 static void select_peer_device_roots(const WendyConfEnrollment *cfg,
                                      struct wendy_conf_enrollment_data *data)
 {
@@ -1650,14 +1665,15 @@ static esp_err_t accept_identity_peer(int fd, wendy_pki_connection **connection,
 #else
     bool consume_native = false;
 #endif
+    bool native_lan = consume_native && !mesh_scope && !stream;
     if (consume_native && !mesh_scope) {
         stage = "trusted clock";
-        bool recent = mesh_time_recent();
-        if (async && !recent) {
+        bool clock_ready = native_accept_clock_ready(native_lan, &certificate_clock);
+        if (async && !clock_ready) {
             result = ESP_ERR_TIMEOUT;
             goto done;
         }
-        if (!recent) {
+        if (!clock_ready) {
             /* A standalone enrolled device may have neither Cloud nor a mesh
              * attachment to initialize its clock. Obtain the same nonce-bound
              * proof before validating management certificates, then release
@@ -1692,7 +1708,8 @@ static esp_err_t accept_identity_peer(int fd, wendy_pki_connection **connection,
         preparation_held = true;
         /* Reset/configuration may have changed while identity was unlocked.
          * Do not start another HTTPS bootstrap while holding this workspace. */
-        if (!identity_use_allowed() || !mesh_time_recent()) {
+        if (!identity_use_allowed() ||
+            !native_accept_clock_ready(native_lan, &certificate_clock)) {
             result = ESP_ERR_TIMEOUT;
             goto done;
         }
@@ -1746,8 +1763,7 @@ static esp_err_t accept_identity_peer(int fd, wendy_pki_connection **connection,
              cfg.tenant_id, cfg.device_id);
 #if CONFIG_WENDY_NET_PEER
     if (consume_native) {
-        /* The accepted native management session uses the system's trusted clock. Drop the
-         * issuance/time-only snapshot before allocating the stored PEM chain. */
+        /* Drop issuance/time-only data before allocating the stored PEM chain. */
         size_t roots_size = data.device_roots.size;
         if (data.device_roots.data != data.storage) {
             uint8_t *copy = malloc(roots_size + 1);
@@ -1795,6 +1811,15 @@ static esp_err_t accept_identity_peer(int fd, wendy_pki_connection **connection,
     int accepted;
 #if CONFIG_WENDY_NET_PEER
     if (consume_native) {
+        time_t verify_at = mesh_scope ? certificate_clock.seconds : time(NULL);
+        if (native_lan) {
+            if (certificate_clock.generation != data.generation ||
+                !wendy_conf_snapshot_current(data.generation))
+                goto done;
+            verify_at = wendy_pki_certificate_now(&certificate_clock, esp_timer_get_time(), 0);
+            if (verify_at <= 0)
+                goto done;
+        }
         /* Legacy PEM input uses ordinary TLS setup; only the indexed DER
          * constructor can take ownership of this preferred allocation. */
         if (!certificate_source->count) {
@@ -1808,7 +1833,8 @@ static esp_err_t accept_identity_peer(int fd, wendy_pki_connection **connection,
             .key_size = key_size,
             .certificate = (char *)cert,
             .certificate_size = cert_size,
-            .verify_at = mesh_scope ? certificate_clock.seconds : time(NULL),
+            .verify_at = verify_at,
+            .lan_certificate_clock = native_lan ? &certificate_clock : NULL,
             .certificate_floor = certificate_clock.floor,
             .mesh_certificate_policy = mesh_scope,
             .boot_uncertain = certificate_clock.uncertain,
@@ -1891,7 +1917,11 @@ static esp_err_t accept_identity_peer(int fd, wendy_pki_connection **connection,
     fd = -1; /* pki_tls_accept owns the socket, including failures. */
     if (!accepted) {
         (*connection)->device_expires = expires;
-        if (!pki_limit_session(*connection, time(NULL), esp_timer_get_time()) &&
+        int64_t now_us = esp_timer_get_time();
+        time_t now = native_lan ? wendy_pki_certificate_now(&certificate_clock, now_us, 0)
+                               : time(NULL);
+        if ((!native_lan || (now > 0 && wendy_conf_snapshot_current(data.generation))) &&
+            !pki_limit_session(*connection, now, now_us) &&
             (!trust || (!wendy_pki_sha256((uint8_t *)principal, strlen(principal),
                                           (*connection)->device_hash) &&
                        !pki_relay_grant(*connection, trust, deadline)))) {
