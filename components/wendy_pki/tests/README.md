@@ -87,6 +87,13 @@ close_notify and then transfers raw bytes on the preserved TCP socket.
 LAN cases also accept same-tenant device clients and assert the verified peer
 role. They reject wrong tenants, malformed or ambiguous identities, missing
 clientAuth, CA leaves, invalid dates, untrusted issuers, and signature tampering.
+The `pinned` LAN and stream cases pass the Lite Operator Authority as an extra
+anchor (`WENDY_TLS_LITE_AUTHORITY`). A marked P-256 Lite operator leaf under it is
+accepted as an operator. An unmarked leaf, an extra EKU, a device URI or another
+tenant under it is refused, and so is the Lite leaf without the pin. With the pin,
+primary operators and devices under the device root are still accepted, and a
+Lite-marked leaf under the device root is still refused. The large-chain stream
+server repeats the valid and unmarked Lite cases, also on the owned DER path.
 `relay_control_test` runs the production broker control loop with deterministic
 TLS reads, writes and socket waits. Healthy heartbeats reach the renewal
 deadline and return the planned-renewal result. With no deadline, the loop keeps

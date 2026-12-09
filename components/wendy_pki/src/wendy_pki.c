@@ -1732,6 +1732,15 @@ static esp_err_t accept_identity_peer(int fd, wendy_pki_connection **connection,
     if (open_identity(&h) != ESP_OK)
         goto done;
     opened = true;
+#if !CONFIG_MBEDTLS_SSL_TLS1_3_SIG_MLDSA65
+    /* Direct management uses the Lite pin only on classical-only firmware. */
+    if (!trust && load_certificate(h, "lite_ca", &lite_ca, &lite_ca_size)) {
+        free(lite_ca);
+        lite_ca = NULL;
+        lite_ca_size = 0;
+        ESP_LOGD(TAG, "no Lite operator authority; primary operators only");
+    }
+#endif
     char principal[160];
     snprintf(principal, sizeof principal, "spiffe://wendy.sh/tenant/%s/device/%s",
              cfg.tenant_id, cfg.device_id);
@@ -1816,7 +1825,9 @@ static esp_err_t accept_identity_peer(int fd, wendy_pki_connection **connection,
             .input_reserve = NATIVE_TLS_INPUT_RESERVE,
             .input_reservation = input_reservation,
             .reserve_records_first = true,
-            .preparation_owner = preparation_held ? &preparation_cookie : NULL};
+            .preparation_owner = preparation_held ? &preparation_cookie : NULL,
+            .lite_authority = lite_ca,
+            .lite_authority_size = lite_ca_size};
         if (wendy_conf_copy_lite_intermediates(data.generation, &owned.lite_issuer_der,
                                                &owned.lite_issuer_size) != ESP_OK &&
             !wendy_conf_snapshot_current(data.generation))
@@ -1856,7 +1867,8 @@ static esp_err_t accept_identity_peer(int fd, wendy_pki_connection **connection,
     if (stream)
         accepted =
             pki_tls_accept_stream(stream, key, key_size, (struct wendy_conf_span){cert, cert_size},
-                                        data.device_roots, cfg.tenant_id, connection, deadline);
+                                  data.device_roots, (struct wendy_conf_span){lite_ca, lite_ca_size},
+                                  cfg.tenant_id, connection, deadline);
     else if (trust)
     {
         if (load_certificate(h, "lite_ca", &lite_ca, &lite_ca_size)) {
@@ -1869,10 +1881,13 @@ static esp_err_t accept_identity_peer(int fd, wendy_pki_connection **connection,
     }
     else if (allow_device)
         accepted = pki_tls_accept_lan(fd, key, key_size, (struct wendy_conf_span){cert, cert_size},
-                                     data.device_roots, cfg.tenant_id, connection, deadline);
+                                     data.device_roots,
+                                     (struct wendy_conf_span){lite_ca, lite_ca_size},
+                                     cfg.tenant_id, connection, deadline);
     else
         accepted = pki_tls_accept(fd, key, key_size, (struct wendy_conf_span){cert, cert_size},
-                                 data.device_roots, cfg.tenant_id, connection, deadline);
+                                 data.device_roots, (struct wendy_conf_span){lite_ca, lite_ca_size},
+                                 cfg.tenant_id, connection, deadline);
     fd = -1; /* pki_tls_accept owns the socket, including failures. */
     if (!accepted) {
         (*connection)->device_expires = expires;
