@@ -1732,15 +1732,15 @@ static esp_err_t accept_identity_peer(int fd, wendy_pki_connection **connection,
     if (open_identity(&h) != ESP_OK)
         goto done;
     opened = true;
-    /* Operator paths other than the relay also trust the pinned Lite Operator
-     * Authority, with the relay's Lite leaf profile. An identity without a
-     * pin keeps primary trust only. The relay loads it below as its only root. */
+#if !CONFIG_MBEDTLS_SSL_TLS1_3_SIG_MLDSA65
+    /* Direct management uses the Lite pin only on classical-only firmware. */
     if (!trust && load_certificate(h, "lite_ca", &lite_ca, &lite_ca_size)) {
         free(lite_ca);
         lite_ca = NULL;
         lite_ca_size = 0;
         ESP_LOGD(TAG, "no Lite operator authority; primary operators only");
     }
+#endif
     char principal[160];
     snprintf(principal, sizeof principal, "spiffe://wendy.sh/tenant/%s/device/%s",
              cfg.tenant_id, cfg.device_id);

@@ -21,7 +21,7 @@ Its critical keyUsage must be `digitalSignature` only, and its EKU must be exact
 `clientAuth` plus `id-kp-wendyLiteOperator` (`1.3.6.1.4.1.65441.1.9`). Device,
 service and unmarked operator certificates are refused. The CLI sends only that
 Lite leaf; its primary operator chain does not establish relay operator trust.
-LAN and BLE accept the same Lite leaf without a grant; see
+Classical-only firmware also accepts that leaf on LAN and BLE without a grant; see
 [enrollment](cloud-enrollment.md).
 
 The pin comes only from `X-Wendy-Lite-Operator-Authority` on an authenticated PKI

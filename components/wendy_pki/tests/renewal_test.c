@@ -1556,11 +1556,15 @@ int main(int argc, char **argv)
 /* Operator paths other than the relay receive the stored Lite pin, if any. */
 static void assert_lite_pin(struct wendy_conf_span pin)
 {
+#if CONFIG_MBEDTLS_SSL_TLS1_3_SIG_MLDSA65
+    assert(!pin.data && !pin.size);
+#else
     if (lite_authority[0])
         assert(pin.data && pin.size == strlen(lite_authority) &&
                !memcmp(pin.data, lite_authority, pin.size));
     else
         assert(!pin.data && !pin.size);
+#endif
 }
 int pki_tls_accept(int fd, const uint8_t *key, size_t key_size, struct wendy_conf_span cert,
                    struct wendy_conf_span roots, struct wendy_conf_span lite_pin,

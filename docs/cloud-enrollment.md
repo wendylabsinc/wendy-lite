@@ -147,7 +147,7 @@ obtains its certificate. The CLI waits up to two minutes for installation.
 Tier C enrollment must also return `X-Wendy-Lite-Operator-Authority`, containing
 standard base64 DER for the tenant's self-signed P-256 CA with `pathLen=0`.
 Firmware validates and pins it separately in the identity partition as the sole
-Cloud relay operator anchor. LAN and BLE also trust it as a second operator anchor,
+Cloud relay operator anchor. Builds without ML-DSA peer verification also trust it on LAN and BLE as a second operator anchor,
 as described below. Only authenticated PKI enrollment and renewal
 responses can install it; USB configuration, BLE, the CLI and device CA bundles cannot.
 The firmware retains the pending certificate and authority header separately from
@@ -246,7 +246,7 @@ CLI checks the device principal. LAN clients supply a certificate chain compatib
 with the device's configured roots and TLS backend, including intermediates.
 BLE clients also authenticate with a certificate from the enrolled tenant.
 
-LAN and BLE also trust the pinned Lite Operator Authority, beside the device roots.
+For direct LAN and BLE management, firmware capable of verifying ML-DSA requires the primary operator credential. Classical-only firmware also trusts the pinned Lite Operator Authority.
 The anchor at the end of the client chain selects the rules:
 
 - A chain that ends at the Lite authority must be a marked P-256 Lite operator
