@@ -19,6 +19,12 @@ set(EXCLUDE_COMPONENTS
     wendy_wasm wendy_hal wendy_hal_export wendy_app_usb wendy_ble_export
     wendy_callback wendy_safety wendy_storage wendy_net wendy_sys
     wendy_spi wendy_otel wendy_wasi_shim wendy_uart)
+
+# Keep paths passed to the pinned esp-pqc override safe for CMake to re-parse.
+if(CMAKE_HOST_WIN32 AND DEFINED ENV{IDF_PATH})
+    string(REPLACE "\\" "/" _wendy_idf_path "$ENV{IDF_PATH}")
+    set(ENV{IDF_PATH} "${_wendy_idf_path}")
+endif()
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 idf_build_set_property(MINIMAL_BUILD ON)
 project(mosaico_dashboard)

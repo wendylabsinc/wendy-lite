@@ -160,6 +160,9 @@ Activate ESP-IDF first: 6.0.3, or 6.1 for the ESP32-S31. `tools/configure.py`
 does not select ESP-IDF, and it stops when the active version is not the
 correct one.
 
+For standalone native projects on Windows using the current esp-pqc pin, run
+`$env:IDF_PATH = $env:IDF_PATH.Replace('\', '/')` after `export.ps1`.
+
 ```sh
 tools/configure.py board=esp32c6_devkit_c_1_n8 app_type=native wendy_net=true \
   cloud_tunnel=true chain_algorithm=ecdsa_p256
