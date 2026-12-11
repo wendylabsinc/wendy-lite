@@ -665,7 +665,7 @@ To do the same without the CLI and without a device, run
 for the combination that you give:
 
 ```sh
-cd native_apps/blink-rgb
+cd native_apps/blink-led
 ../../tools/configure.py --app board=esp32c6_devkit_c_1_n8 app_type=native
 idf.py gen_project_binary
 ```
