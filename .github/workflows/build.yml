@@ -26,6 +26,10 @@ jobs:
           # stored as asset_name here for downstream jobs to use.
           echo "matrix=$(jq -c '{include: (.binaries | map({idf_version: "v6.0.3", preview: false, project_dir: "."} + . + {asset_name: ("wendy_mcu_" + .name)}))}' catalog.json)" >> "$GITHUB_OUTPUT"
 
+      # The sign job only runs on main and tags; test its script on every run.
+      - name: Test the release signing script
+        run: python3 .github/scripts/codesign_files_test.py
+
   build:
     needs: catalog
     runs-on: ubuntu-latest
@@ -417,9 +421,58 @@ jobs:
             build/${{ matrix.asset_name }}_companion.id
           if-no-files-found: error
 
+  # Signs every released file with the Wendy code-signing service and hands the
+  # signatures to the nightly and release jobs. The service accepts only this
+  # workflow on main pushes and on vX.Y.Z tags, so the job runs only there. It
+  # and publish (GCP sign-in) are the only jobs that can request an OIDC token;
+  # only this one signs. Any signing failure fails the job, and the release
+  # with it.
+  sign:
+    if: (github.ref == 'refs/heads/main' && github.event_name == 'push') || startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write   # sign-in to the code-signing service
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+
+      - name: Get code-signing token
+        id: codesign-token
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          result-encoding: string
+          script: return await core.getIDToken('pki.wendy.dev')
+
+      - name: Sign release files
+        env:
+          CODESIGN_URL: https://codesign.pki.wendy.dev/v1/sign/blob
+          CODESIGN_TOKEN: ${{ steps.codesign-token.outputs.result }}
+        run: |
+          set -euo pipefail
+          # The same files the nightly and release jobs publish.
+          jq -r '.binaries[] |
+            "wendy_mcu_\(.name)/wendy_mcu_\(.name).bin",
+            (select(.companion) | "wendy_mcu_\(.name)_companion/wendy_mcu_\(.name)_companion.bin")
+          ' catalog.json > "$RUNNER_TEMP/release-files"
+          echo catalog.json >> "$RUNNER_TEMP/release-files"
+          .github/scripts/codesign-files.sh signatures < "$RUNNER_TEMP/release-files"
+
+      - name: Upload signatures
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signatures
+          path: signatures/
+          if-no-files-found: error
+
   nightly:
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    needs: build
+    needs: [build, sign]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -458,11 +511,12 @@ jobs:
             --title "Nightly" \
             --notes "Automated nightly build from \`main\` ($(date -u '+%Y-%m-%d %H:%M UTC')), commit ${{ github.sha }}" \
             "${binaries[@]}" \
-            catalog.json
+            catalog.json \
+            signatures/*.p7s
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, sign]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -482,6 +536,7 @@ jobs:
             jq -r '.binaries[] | "wendy_mcu_\(.name)/wendy_mcu_\(.name).bin"' catalog.json
             jq -r '.binaries[] | select(.companion) | "wendy_mcu_\(.name)_companion/wendy_mcu_\(.name)_companion.bin"' catalog.json
             echo catalog.json
+            echo 'signatures/*.p7s'
             echo EOF
           } >> "$GITHUB_OUTPUT"
 
@@ -505,25 +560,29 @@ jobs:
       id-token: write   # required for GCP workload-identity federation
     steps:
       # Checked out for catalog.json, which drives the loop below.
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Authenticate to Google Cloud
-        uses: google-github-actions/auth@v2
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2.1.13
         with:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
 
       # The publisher lives in the WendyOS builder repo so the OS and firmware
       # publish paths share one tool. That repo is public, so the default
-      # GITHUB_TOKEN can check it out -- no separate token needed.
+      # GITHUB_TOKEN can check it out -- no separate token needed. Pinned
+      # because this job can request an OIDC token, so it must run only
+      # reviewed code: WendyOS-Builder main as of 2026-11-27. To update, set
+      # ref to the new full commit SHA from that repository.
       - name: Check out publisher tool
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: wendylabsinc/WendyOS-Builder
+          ref: 95b3a55df40e237cf8dee359d3200cd9c1e788d7
           path: builder
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: builder/tools/publisher/go.mod
           cache-dependency-path: builder/tools/publisher/go.sum
@@ -534,7 +593,7 @@ jobs:
           go build -o "$RUNNER_TEMP/publisher" .
 
       - name: Download all artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
 
       - name: Publish firmware to GCS
         env:
