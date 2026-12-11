@@ -10,9 +10,10 @@ sdkconfig.defaults.wendy at the repository root.
 
 The first line of sdkconfig.defaults.wendy is CONFIG_WENDY_BUILD_PROFILE: the
 input values (values file and NAME=VALUE arguments, after the merge) as a
-JSON object on one line. The rule lines come after it. tools/configure.py adds
-CONFIG_WENDY_VERSION between the two (extra_lines of solve()); solve.py does
-not write it.
+JSON object on one line. The second line is CONFIG_WENDY_BOARD: the solved
+value of the board attribute, "" when it is undefined. The rule lines come
+after them. tools/configure.py adds CONFIG_WENDY_VERSION between the two
+(extra_lines of solve()); solve.py does not write it.
 
 If an attribute that the sdkconfig lines need is undefined, list the missing
 values, do not write the file and exit with code 1. Other attributes can stay
@@ -220,7 +221,8 @@ def solve(
 
     extra_lines are sdkconfig lines that do not come from the master
     configuration (configure.py: CONFIG_WENDY_VERSION). They go after the
-    CONFIG_WENDY_BUILD_PROFILE line, before the rule lines.
+    CONFIG_WENDY_BUILD_PROFILE and CONFIG_WENDY_BOARD lines, before the rule
+    lines.
 
     drop_prefixes: the rule lines that start with one of these texts are not
     written (configure.py --app: CONFIG_PARTITION_TABLE_). When a line is
@@ -274,7 +276,12 @@ def solve(
     if len(rule_lines) < len(solution.sdkconfig):
         prefixes = ", ".join(f"{prefix}*" for prefix in drop_prefixes)
         extra_header.append(f"# The {prefixes} lines of the firmware are left out.")
-    lines = [conf_model.build_profile_line(profile), *(extra_lines or []), *rule_lines]
+    lines = [
+        conf_model.build_profile_line(profile),
+        conf_model.board_line(solution.values),
+        *(extra_lines or []),
+        *rule_lines,
+    ]
     write_sdkconfig(args.output, lines, args.conf, args.values, args.assignments, extra_header)
     print(f"wrote {args.output} ({len(lines)} {SDKCONFIG} lines)")
     print_warnings(solution)

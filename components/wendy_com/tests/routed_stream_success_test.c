@@ -196,7 +196,7 @@ static void identity(const char **id, const char **name, const char **display,
         *display = large_name;
 }
 static void info(const char **os, const char **version, const char **arch, const char **target,
-                 bool *wasm, bool *native)
+                 const char **board, bool *wasm, bool *native)
 {
     management_calls++;
 }

@@ -57,7 +57,7 @@ static WendyComResult push_data(size_t offset, const uint8_t *data, size_t size)
 static void identity(const char **id, const char **name, const char **display, const char **enrolled)
 { management_calls++; }
 static void info(const char **os, const char **version, const char **arch, const char **target,
-                 bool *wasm, bool *native) { management_calls++; }
+                 const char **board, bool *wasm, bool *native) { management_calls++; }
 static void build_info(const char **version, const char **profile, const char **tool)
 { management_calls++; }
 static enum wcom_sensor_link_result manifest(struct wcom_sensor_descriptor *sensors, size_t max, size_t *count)
