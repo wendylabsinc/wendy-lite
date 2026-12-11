@@ -493,9 +493,13 @@ void cJSON_Delete(cJSON *o) { free(o); }
 static void reset(void)
 {
     memset(&boot_revisions, 0, sizeof boot_revisions);
-    memset(&boot_floor, 0, sizeof boot_floor);
+    memset(&signed_time_floor_cache, 0, sizeof signed_time_floor_cache);
     memset(&mesh_certificate_clock, 0, sizeof mesh_certificate_clock);
     mesh_certificate_generation = 0;
+    lan_certificate_clock = (struct wendy_pki_certificate_time){0};
+    verified_time_seconds = 0;
+    verified_time_monotonic_us = 0;
+    verified_time_generation = 0;
     wendy_pki_certificate_reset_certainty();
     durable_floor = signed_now;
     floor_writes = revision_writes = 0;
@@ -1142,7 +1146,7 @@ static void test_mesh_certificate_clock(void)
     struct wendy_pki_certificate_time local;
     assert(!mesh_certificate_prepare(1, 7, &local));
     assert(local.seconds == signed_now && local.uncertain);
-    assert(clock_now == 1 && !timestamp_calls && !floor_writes && !mesh_verified_seconds);
+    assert(clock_now == 1 && !timestamp_calls && !floor_writes && !verified_time_seconds);
     mesh_certificate_remember(7, &local);
     monotonic_us = INT64_C(600000000);
     assert(!mesh_certificate_prepare(1, 7, &local));
@@ -1161,43 +1165,49 @@ static void test_mesh_certificate_clock(void)
     assert(!wendy_pki_mesh_identity_current(&identity, monotonic_us));
     assert(!mesh_certificate_prepare(1, 8, &local) && local.uncertain);
     assert(local.seconds == signed_now); /* No other generation's progressing clock. */
-    mesh_verified_generation = 8;
-    mesh_verified_seconds = signed_now;
-    mesh_verified_monotonic_us = 0;
+    verified_time_generation = 8;
+    verified_time_seconds = signed_now;
+    verified_time_monotonic_us = 0;
     wendy_pki_certificate_mark_certain(8);
-    assert(!mesh_time_recent());
+    assert(!verified_time_is_recent());
     assert(!mesh_certificate_prepare(1, 8, &local) && !local.uncertain);
-    mesh_verified_generation = 7;
+    verified_time_generation = 7;
     assert(!mesh_certificate_prepare(1, 8, &local) && !local.uncertain);
     wendy_pki_certificate_reset_certainty();
     assert(!mesh_certificate_prepare(1, 8, &local) && local.uncertain);
-    mesh_verified_seconds = 0;
-    mesh_verified_generation = 0;
+    verified_time_seconds = 0;
+    verified_time_generation = 0;
     reset();
 }
 
 static void test_signed_clock_generation(void)
 {
     reset();
+    struct wendy_pki_certificate_time lan_clock = {0};
     snapshot_generation = 7;
-    mesh_verified_generation = 7;
-    mesh_verified_seconds = signed_now;
-    mesh_verified_monotonic_us = 0;
-    assert(mesh_time_recent());
+    assert(!native_accept_clock_ready(true, &lan_clock)); /* Flash floor alone. */
+    pthread_mutex_lock(&identity_lock);
+    record_verified_time(signed_now, snapshot_generation);
+    pthread_mutex_unlock(&identity_lock);
+    assert(verified_time_is_recent());
+    assert(native_accept_clock_ready(true, &lan_clock));
     monotonic_us = INT64_C(300000000);
-    assert(!mesh_time_recent());
+    assert(!verified_time_is_recent());
+    assert(!native_accept_clock_ready(false, &lan_clock));
+    assert(native_accept_clock_ready(true, &lan_clock));
+    assert(wendy_pki_certificate_now(&lan_clock, monotonic_us, 0) == signed_now + 300);
     monotonic_us = 0;
     snapshot_generation = 8;
-    assert(!mesh_time_recent());
+    assert(!verified_time_is_recent());
+    assert(!native_accept_clock_ready(true, &lan_clock));
     snapshot_generation = 7;
     config_cleared = true;
-    assert(!mesh_time_recent());
+    assert(!verified_time_is_recent());
+    assert(!native_accept_clock_ready(true, &lan_clock));
     config_cleared = false;
     monotonic_us = -1;
-    assert(!mesh_time_recent());
-    mesh_verified_seconds = 0;
-    mesh_verified_monotonic_us = 0;
-    mesh_verified_generation = 0;
+    assert(!verified_time_is_recent());
+    assert(!native_accept_clock_ready(true, &lan_clock));
     reset();
 }
 
@@ -1237,7 +1247,7 @@ static void test_background_time_refresh(void)
     timestamp_exchange = check_time_exchange_unlocked;
     assert(!run_background_time_refresh(&data));
     assert(floor_writes == 1 && durable_floor == reply_seconds);
-    assert(mesh_verified_seconds == reply_seconds && mesh_verified_generation == 7);
+    assert(verified_time_seconds == reply_seconds && verified_time_generation == 7);
 
     timestamp_exchange = check_identity_lock_held;
     pthread_mutex_lock(&identity_lock);
@@ -1253,12 +1263,57 @@ static void test_background_time_refresh(void)
     timestamp_exchange = time_exchange_with_reenrollment;
     assert(run_background_time_refresh(&data) != 0);
     assert(timestamp_calls == 4 && snapshot_generation == 8);
-    assert(clock_now == signed_now + 10 && mesh_verified_seconds == clock_now);
-    assert(mesh_verified_generation == 7);
-    mesh_verified_seconds = 0;
-    mesh_verified_generation = 0;
+    assert(clock_now == signed_now + 10 && verified_time_seconds == clock_now);
+    assert(verified_time_generation == 7);
     reset();
 }
+
+static void test_lan_clock_refresh(void)
+{
+    reset();
+    snapshot_generation = 7;
+    struct wendy_conf_enrollment_data data = {
+        .generation = snapshot_generation,
+        .tsa_roots = {wendy_pki_tsa_roots_start, 1},
+        .https_roots = {wendy_pki_https_roots_start, 1},
+    };
+    reply_seconds = signed_now;
+    assert(!run_background_time_refresh(&data));
+
+    struct wendy_pki_certificate_time clock;
+    monotonic_us = INT64_C(600500000);
+    clock_now = signed_now + 600;
+    assert(native_accept_clock_ready(true, &clock));
+    assert(wendy_pki_certificate_now(&clock, monotonic_us, 0) == clock_now);
+
+    reply_seconds = signed_now + 590;
+    assert(!run_background_time_refresh(&data));
+    assert(verified_time_seconds == reply_seconds && verified_time_is_recent());
+    assert(native_accept_clock_ready(true, &clock));
+    assert(wendy_pki_certificate_now(&clock, monotonic_us, 0) == clock_now);
+
+    /* An equal second must also retain elapsed subsecond time. */
+    reply_seconds = clock_now;
+    assert(!run_background_time_refresh(&data));
+    assert(native_accept_clock_ready(true, &clock));
+    monotonic_us = INT64_C(601000000);
+    assert(wendy_pki_certificate_now(&clock, monotonic_us, 0) == signed_now + 601);
+
+    reply_seconds = signed_now + 610;
+    assert(!run_background_time_refresh(&data));
+    assert(native_accept_clock_ready(true, &clock));
+    assert(wendy_pki_certificate_now(&clock, monotonic_us, 0) == reply_seconds);
+
+    monotonic_us = INT64_C(650000000);
+    data.generation = ++snapshot_generation;
+    assert(!native_accept_clock_ready(true, &clock));
+    reply_seconds = signed_now + 630;
+    assert(!run_background_time_refresh(&data));
+    assert(native_accept_clock_ready(true, &clock));
+    assert(wendy_pki_certificate_now(&clock, monotonic_us, 0) == reply_seconds);
+    reset();
+}
+
 #if defined(WENDY_PKI_BOOT_PERSISTENCE_HOST_TEST)
 static void test_normal_boot_persistence(void)
 {
@@ -1295,7 +1350,7 @@ static void test_normal_boot_persistence(void)
     /* Simulated reboot retains NVS but not process globals. Its new range
      * starts beyond every value that could have been issued last boot. */
     memset(&boot_revisions, 0, sizeof boot_revisions);
-    memset(&boot_floor, 0, sizeof boot_floor);
+    memset(&signed_time_floor_cache, 0, sizeof signed_time_floor_cache);
     pthread_mutex_lock(&identity_lock);
     assert(!reserve_boot_revisions(1));
     pthread_mutex_unlock(&identity_lock);
@@ -1410,15 +1465,15 @@ static void test_peer_ca_refresh(void)
     assert(peer_ca_fetches == 2 && stored_peer_ca_size == 15);
 }
 
-static void test_control_peer_ca_refresh_with_fresh_mesh_clock(void)
+static void test_control_peer_ca_refresh_with_recent_signed_time(void)
 {
     reset();
     snapshot_generation = 7;
     issued_classical = have_legacy_classical_pem = true;
     clock_now = signed_now + 20;
-    mesh_verified_seconds = clock_now;
-    mesh_verified_generation = snapshot_generation;
-    mesh_verified_monotonic_us = 0;
+    verified_time_seconds = clock_now;
+    verified_time_generation = snapshot_generation;
+    verified_time_monotonic_us = 0;
     monotonic_us = INT64_C(60000000);
     peer_ca_refresh_at = monotonic_us;
     peer_ca_reply = 4;
@@ -1446,6 +1501,7 @@ int main(int argc, char **argv)
 #endif
     test_signed_clock_generation();
     test_background_time_refresh();
+    test_lan_clock_refresh();
     test_mesh_certificate_clock();
     test_peer_roots_selection();
     assert(argc == 2);
@@ -1457,7 +1513,7 @@ int main(int argc, char **argv)
     wendy_pki_connection *connection = NULL;
 #if PKI_REFRESH_PEER_CAS
     test_peer_ca_refresh();
-    test_control_peer_ca_refresh_with_fresh_mesh_clock();
+    test_control_peer_ca_refresh_with_recent_signed_time();
 #endif
 
     reset();

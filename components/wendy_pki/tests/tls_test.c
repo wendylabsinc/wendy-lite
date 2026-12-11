@@ -403,7 +403,23 @@ int main(int argc, char **argv) {
     };
     int rc;
     struct fixture_der source = {0};
-    if (stream_mode && getenv("WENDY_TLS_OWNED_STREAM")) {
+    if (lan && !strncmp(mode, "clock-", 6)) {
+        /* Set the trusted LAN clock on either side of the host wall clock.
+         * The peer certificates in both negative cases are valid at wall time. */
+        time_t offset = !strcmp(mode, "clock-future") ? -600 : 600;
+        struct wendy_pki_certificate_time clock = {
+            .seconds = time(NULL) + offset, .monotonic_us = esp_timer_get_time()};
+        struct pki_tls_owned_identity owned = {
+            .key = key, .key_size = kn, .certificate = (char *)cert, .certificate_size = cn,
+            .verify_at = clock.seconds, .lan_certificate_clock = &clock,
+        };
+        mode = !strcmp(mode, "clock-valid") ? "valid-device" : "reject";
+        rc = pki_tls_accept_owned(&fd, &owned, (struct wendy_conf_span){root, rn},
+                                  "2558fd76-afc7-466e-9613-6b715296a526",
+                                  "00000000-0000-4000-8000-000000000004", &c,
+                                  esp_timer_get_time() + 3000000);
+        key = cert = NULL;
+    } else if (stream_mode && getenv("WENDY_TLS_OWNED_STREAM")) {
         assert(!fcntl(fd, F_SETFL, O_NONBLOCK));
         size_t offset = 0;
         const uint8_t *part;
