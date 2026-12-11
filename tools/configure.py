@@ -25,7 +25,7 @@ replaces the firmware on the device, so it is built with the configuration of
 the firmware. This is what the Wendy CLI (wendy run) does before it builds
 the app, without the device:
 
-    cd native_apps/blink-rgb
+    cd native_apps/blink-led
     ../../tools/configure.py --app board=esp32c6_devkit_c_1_n8 app_type=native
     idf.py gen_project_binary
 
