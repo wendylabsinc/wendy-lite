@@ -336,6 +336,22 @@ On the ESP32-S31, add `--preview` after `idf.py`, as in the
 
 ## SensorLink
 
+SensorLink lets a device stream video, audio or sensor data over WendyCom.
+The device sends a list of its channels. A client, such as the Wendy CLI,
+subscribes to the channels that it wants.
+
+The SensorLink source on the device can come from one of two places:
+
+- **A built-in source.** Wendy Lite contains sources for these boards: the
+  Seeed Studio XIAO ESP32S3 Sense, the DFRobot FireBeetle 2 ESP32-P4 with a
+  CSI camera, the ESP32-S31-Korvo-1 and ESP-Mosaico. To build the XIAO or the
+  FireBeetle 2 with its source, use `sensor_link_av=true` (see
+  [Values](#values)). The Korvo-1 always has its source. ESP-Mosaico gets its
+  source from the [Mosaico dashboard sample](samples/mosaico_dashboard/README.md).
+- **Your own source.** A native app can register its own source with
+  `wendy_sensor_register_source()`. It then streams the data that you choose,
+  from any hardware.
+
 The Seeed Studio XIAO ESP32S3 Sense board streams its camera and its
 microphone over SensorLink. Channel 0 streams MJPEG at the detected sensor's
 maximum supported resolution, or at 640×480 if startup at maximum resolution
@@ -377,6 +393,11 @@ buffers.
 
 The ESP32-S31-Korvo-1 has its own SensorLink backend, see
 [ESP32-S31-Korvo-1 V1.1](#esp32-s31-korvo-1-v11).
+
+To write your own source, start from the
+[sensorlink-demo-source](native_apps/sensorlink-demo-source/README.md) native
+app. It streams video, audio and two sensor channels with no sensor hardware.
+Copy it, and replace its test data with the data of your sensors.
 
 ## Target/Board specific notes
 

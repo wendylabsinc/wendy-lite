@@ -697,8 +697,10 @@ The workflow
 [.github/workflows/native-apps.yml](../.github/workflows/native-apps.yml)
 compiles each app of its `APPS` list with each variant of
 [tests/build-variants/variants.yaml](../tests/build-variants/variants.yaml)
-that has `native_apps: true`. Each build job, in the `espressif/idf`
-container of the `idf_version` of the variant:
+that has `native_apps: true`. A line of `APPS` is an app folder, optionally
+followed by chips: the app is then compiled only with the variants of these
+chips (for example `sensorlink-demo-source esp32c6`). Each build job, in the
+`espressif/idf` container of the `idf_version` of the variant:
 
 1. checks out the commit under test (the head of the pull request);
 2. copies the app out of the checkout, so that no component of the checkout
