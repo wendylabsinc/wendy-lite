@@ -35,7 +35,17 @@ if initialization at maximum fails. When channel 0 offers a higher resolution,
 channel 2 offers 640×480 MJPEG as `camera-vga` on the same input. Subscribe to
 one mode at a time. Unsubscribe first to switch modes, and retry if the camera
 is still busy finishing the previous stream. The subscription reports a failure
-if the camera cannot start the requested mode. The microphone supplies 16 kHz
+if the camera cannot start the requested mode.
+
+With esp32-camera 2.2.0 the maximum resolutions are 1600×1200 for the OV2640,
+2048×1536 for the OV3660 and 2560×1920 for the OV5640. Both camera modes
+report a nominal horizontal field of view for the stock lens. Seeed specifies
+85° horizontally for the OV3660. The OV2640 and fixed-focus OV5640 estimates
+treat the published 68.7° and 68° angles as diagonal and convert them for a
+4:3 image. See the [Seeed camera specifications](https://files.seeedstudio.com/wiki/XIAO/Seeed_Studio_XIAO_ESP32-S3_Series_Datasheet-26.11.3.pdf#page=23)
+and the [OV3660 module drawing](https://files.seeedstudio.com/wiki/SeeedStudio-XIAO-ESP32S3/new-res/OV3660_Camera_Module_Specification.pdf).
+
+The microphone supplies 16 kHz
 mono PCM. An audio frame carries a 20 ms
 block plus up to 140 ms that queued while the previous frame was sent, as much as the
 PDM driver queues. Audio thus keeps pace while camera chunks slow the link and

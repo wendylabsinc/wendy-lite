@@ -97,6 +97,8 @@ func main() {
 			template.URIs = nil
 		case "lan-device-future":
 			template.NotBefore = time.Now().Add(time.Minute)
+		case "lan-clock-future":
+			template.NotBefore = time.Now().Add(-5 * time.Minute)
 		}
 		der, err := x509.CreateCertificate(rand.Reader, template, parent, key.Public(), issuer)
 		must(err)
@@ -106,13 +108,14 @@ func main() {
 		return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, raw, certPEM
 	}
 	tenant := "spiffe://wendy.sh/tenant/2558fd76-afc7-466e-9613-6b715296a526/"
-	_, keyDER, serverPEM := leaf("device", time.Now().Add(time.Hour), []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, tenant+"device/00000000-0000-4000-8000-000000000004", rootKey, root, 0)
+	_, keyDER, serverPEM := leaf("device", time.Now().Add(time.Hour), []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}, tenant+"device/00000000-0000-4000-8000-000000000004", rootKey, root, 0)
 	must(os.WriteFile(filepath.Join(directory, "key.der"), keyDER, 0600))
 	must(os.WriteFile(filepath.Join(directory, "server.pem"), serverPEM, 0600))
 	cases := []string{"valid", "wrong-tenant", "wrong-role", "wrong-eku", "expired", "untrusted", "no-client", "tls12", "truncate", "extra", "intermediate", "intermediate-key-usage", "intermediate-not-ca", "intermediate-path-length", "intermediate-expired", "intermediate-sha1", "relay-valid", "relay-operator-expiry", "relay-device-expiry", "relay-wrong-key", "relay-old", "relay-wlg2", "relay-truncated", "relay-expired", "relay-issued-ahead", "relay-issued-future", "relay-long-presentation", "relay-device-client",
 		"lan-operator", "lan-lite-marked-operator", "lan-lite-marked-operator-extra-eku", "lan-device", "lan-device-wrong-tenant", "lan-device-wrong-eku", "lan-device-missing-eku",
 		"lan-device-ca", "lan-device-duplicate-uri", "lan-device-extra-uri", "lan-device-missing-uri",
 		"lan-device-expired", "lan-device-future", "lan-device-untrusted", "lan-device-tampered", "lan-no-client",
+		"lan-clock-valid", "lan-clock-expired", "lan-clock-future",
 		"lite-valid", "lite-wrong-role", "lite-wrong-tenant", "lite-unmarked", "lite-extra-eku", "lite-untrusted", "lite-primary-operator", "lite-lan-device",
 		"stream-valid", "stream-lite-marked-operator", "stream-lite-marked-operator-extra-eku", "stream-wrong-tenant", "stream-device", "stream-no-client", "stream-expired", "stream-untrusted", "stream-tls12", "stream-timeout",
 		// LAN and BLE also trust the pinned Lite Operator Authority. Its chain
@@ -122,11 +125,12 @@ func main() {
 		"lan-pinned-root-lite-marked", "stream-pinned-lite-operator", "stream-pinned-lite-unmarked"}
 	if os.Getenv("WENDY_TLS_OWNED_ONLY") != "" { cases = nil }
 	for _, name := range cases {
+		lanClock := strings.HasPrefix(name, "lan-clock-")
 		expiry := time.Now().Add(time.Hour)
 		usages := []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}
 		uri := tenant + "operator/11111111-1111-4111-8111-111111111111"
 		issuer := rootKey
-		if strings.HasPrefix(name, "lan-device") || name == "relay-device-client" || name == "lan-pinned-device" || name == "lan-pinned-lite-device" {
+		if strings.HasPrefix(name, "lan-device") || lanClock || name == "relay-device-client" || name == "lan-pinned-device" || name == "lan-pinned-lite-device" {
 			uri = tenant + "device/consumer-agent"
 		}
 		parent := root
@@ -164,6 +168,8 @@ func main() {
 			expiry = time.Now().Add(90 * time.Second)
 		case "expired", "lan-device-expired", "stream-expired":
 			expiry = time.Now().Add(-time.Minute)
+		case "lan-clock-expired":
+			expiry = time.Now().Add(5 * time.Minute)
 		case "wrong-tenant", "lan-device-wrong-tenant", "lite-wrong-tenant", "stream-wrong-tenant", "lan-pinned-lite-wrong-tenant":
 			uri = strings.Replace(uri, "2558fd76", "3558fd76", 1)
 		case "wrong-role", "lite-wrong-role", "lite-lan-device", "stream-device":
@@ -194,7 +200,7 @@ func main() {
 				mode = "valid"
 			}
 		}
-		if name == "lan-device" {
+		if name == "lan-device" || name == "lan-clock-valid" {
 			mode = "valid-device"
 		}
 		if name == "lan-operator" {
@@ -211,7 +217,9 @@ func main() {
 		}
 		args := []string{filepath.Join(directory, "key.der"), filepath.Join(directory, "server.pem"), filepath.Join(directory, "root.pem"), mode}
 		var grant []byte
-		if strings.HasPrefix(name, "lan-") {
+		if lanClock {
+			args[3] = name
+		} else if strings.HasPrefix(name, "lan-") {
 			args[3] = "lan-" + mode
 		}
 		if strings.HasPrefix(name, "lite-") {

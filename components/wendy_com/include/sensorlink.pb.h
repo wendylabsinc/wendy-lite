@@ -28,6 +28,10 @@ typedef struct _wendy_lite_sensorlink_VideoFormat {
     uint32_t width;
     uint32_t height;
     uint32_t fps;
+    /* Nominal horizontal field of view of this lens at the advertised image
+ size, in degrees. Zero means unknown. A stock-lens estimate is not a
+ measured calibration and does not specify pose or lens distortion. */
+    float nominal_horizontal_fov_deg;
 } wendy_lite_sensorlink_VideoFormat;
 
 typedef struct _wendy_lite_sensorlink_AudioFormat {
@@ -172,7 +176,7 @@ extern "C" {
 
 
 /* Initializer values for message structs */
-#define wendy_lite_sensorlink_VideoFormat_init_default {_wendy_lite_sensorlink_VideoFormat_Codec_MIN, 0, 0, 0}
+#define wendy_lite_sensorlink_VideoFormat_init_default {_wendy_lite_sensorlink_VideoFormat_Codec_MIN, 0, 0, 0, 0}
 #define wendy_lite_sensorlink_AudioFormat_init_default {_wendy_lite_sensorlink_AudioFormat_Codec_MIN, 0, 0}
 #define wendy_lite_sensorlink_SensorFormat_init_default {{{NULL}, NULL}, 0, 0}
 #define wendy_lite_sensorlink_SensorSource_init_default {{{NULL}, NULL}, 0, 0}
@@ -184,7 +188,7 @@ extern "C" {
 #define wendy_lite_sensorlink_SensorData_init_default {0, 0, 0, 0, 0, {{NULL}, NULL}, false, 0}
 #define wendy_lite_sensorlink_Ping_init_default  {0, false, 0, false, 0}
 #define wendy_lite_sensorlink_Envelope_init_default {0, {wendy_lite_sensorlink_SensorManifest_init_default}}
-#define wendy_lite_sensorlink_VideoFormat_init_zero {_wendy_lite_sensorlink_VideoFormat_Codec_MIN, 0, 0, 0}
+#define wendy_lite_sensorlink_VideoFormat_init_zero {_wendy_lite_sensorlink_VideoFormat_Codec_MIN, 0, 0, 0, 0}
 #define wendy_lite_sensorlink_AudioFormat_init_zero {_wendy_lite_sensorlink_AudioFormat_Codec_MIN, 0, 0}
 #define wendy_lite_sensorlink_SensorFormat_init_zero {{{NULL}, NULL}, 0, 0}
 #define wendy_lite_sensorlink_SensorSource_init_zero {{{NULL}, NULL}, 0, 0}
@@ -202,6 +206,7 @@ extern "C" {
 #define wendy_lite_sensorlink_VideoFormat_width_tag 2
 #define wendy_lite_sensorlink_VideoFormat_height_tag 3
 #define wendy_lite_sensorlink_VideoFormat_fps_tag 4
+#define wendy_lite_sensorlink_VideoFormat_nominal_horizontal_fov_deg_tag 5
 #define wendy_lite_sensorlink_AudioFormat_codec_tag 1
 #define wendy_lite_sensorlink_AudioFormat_sample_rate_tag 2
 #define wendy_lite_sensorlink_AudioFormat_channels_tag 3
@@ -240,7 +245,8 @@ extern "C" {
 X(a, STATIC,   SINGULAR, UENUM,    codec,             1) \
 X(a, STATIC,   SINGULAR, UINT32,   width,             2) \
 X(a, STATIC,   SINGULAR, UINT32,   height,            3) \
-X(a, STATIC,   SINGULAR, UINT32,   fps,               4)
+X(a, STATIC,   SINGULAR, UINT32,   fps,               4) \
+X(a, STATIC,   SINGULAR, FLOAT,    nominal_horizontal_fov_deg,   5)
 #define wendy_lite_sensorlink_VideoFormat_CALLBACK NULL
 #define wendy_lite_sensorlink_VideoFormat_DEFAULT NULL
 
@@ -369,7 +375,7 @@ extern const pb_msgdesc_t wendy_lite_sensorlink_Envelope_msg;
 #define wendy_lite_sensorlink_Ping_size          33
 #define wendy_lite_sensorlink_Subscribe_size     96
 #define wendy_lite_sensorlink_Unsubscribe_size   96
-#define wendy_lite_sensorlink_VideoFormat_size   20
+#define wendy_lite_sensorlink_VideoFormat_size   25
 
 /* Mapping from canonical names (mangle_names or overridden package name) */
 #define wendylite_v1_VideoFormat wendy_lite_sensorlink_VideoFormat

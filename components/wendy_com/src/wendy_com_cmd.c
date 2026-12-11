@@ -412,6 +412,7 @@ WendyComResult wcom_cmd_sensor_link_get_manifest(wendy_lite_sensorlink_SensorMan
             dst->format.video.width  = src->format.video.width;
             dst->format.video.height = src->format.video.height;
             dst->format.video.fps    = src->format.video.fps;
+            dst->format.video.nominal_horizontal_fov_deg = src->format.video.nominal_horizontal_fov_deg;
             break;
         case WCOM_SENSOR_FORMAT_AUDIO:
             dst->which_format = wendy_lite_sensorlink_SensorDescriptor_audio_tag;

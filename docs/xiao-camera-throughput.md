@@ -1,7 +1,7 @@
 # XIAO ESP32-S3 Sense camera throughput
 
-The native XIAO SensorLink profile prioritizes continuous video delivery. It
-captures 640×480 JPEG at the camera driver's quality setting 24 (higher values
+The native XIAO SensorLink profile offers the detected sensor's maximum
+resolution and a 640×480 mode. It captures JPEG at the camera driver's quality setting 24 (higher values
 mean stronger compression), uses a 32,768-byte TCP send buffer and the rated
 240 MHz CPU profile, and disables Wi-Fi modem sleep on this board.
 

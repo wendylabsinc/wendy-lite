@@ -28,6 +28,11 @@ if(IDF_TARGET STREQUAL "esp32c61" OR IDF_TARGET STREQUAL "esp32s31")
     )
 endif()
 
+# Keep paths passed to the pinned esp-pqc override safe for CMake to re-parse.
+if(CMAKE_HOST_WIN32 AND DEFINED ENV{IDF_PATH})
+    string(REPLACE "\\" "/" _wendy_idf_path "$ENV{IDF_PATH}")
+    set(ENV{IDF_PATH} "${_wendy_idf_path}")
+endif()
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 # Follow the enabled main-component dependencies. Optional WASM adapters must
 # not pull their runtime into native firmware builds.

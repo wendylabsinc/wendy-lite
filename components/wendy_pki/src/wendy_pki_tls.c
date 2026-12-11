@@ -724,9 +724,11 @@ void wendy_pki_close(wendy_pki_connection *c)
 
 static time_t certificate_now(const wendy_pki_connection *c)
 {
-    return c && c->mesh_certificate_policy
-        ? wendy_pki_certificate_now(&c->certificate_time, esp_timer_get_time(), time(NULL))
-        : time(NULL);
+    if (c && c->mesh_certificate_policy)
+        return wendy_pki_certificate_now(&c->certificate_time, esp_timer_get_time(), time(NULL));
+    if (c && c->lan_certificate_policy)
+        return wendy_pki_certificate_now(&c->certificate_time, esp_timer_get_time(), 0);
+    return time(NULL);
 }
 static bool mesh_certificate_expired(const wendy_pki_connection *c)
 {
@@ -770,6 +772,10 @@ static int certificate_policy(void *context, mbedtls_x509_crt *cert, int depth,
         else if (!wendy_pki_certificate_dates(start, end, depth == 0, now,
                                                wendy_pki_certificate_is_uncertain(&c->certificate_time)))
             *flags |= start > now ? MBEDTLS_X509_BADCERT_FUTURE : MBEDTLS_X509_BADCERT_EXPIRED;
+    } else if (c->lan_certificate_policy) {
+        time_t now = certificate_now(c);
+        *flags &= ~(MBEDTLS_X509_BADCERT_EXPIRED | MBEDTLS_X509_BADCERT_FUTURE);
+        *flags |= now > 0 ? pki_parsed_date_flags(cert, now) : MBEDTLS_X509_BADCERT_OTHER;
     }
     /* After the block above, which clears date flags, so nothing removes this result. */
     if (c->check_peer_dates) {
@@ -1235,6 +1241,13 @@ static int configure_direct(wendy_pki_connection *c, int server, const uint8_t *
     time_t certificate_floor = owned ? owned->certificate_floor : 0;
     uint64_t certificate_generation = owned ? owned->certificate_generation : 0;
     c->mesh_certificate_policy = owned && owned->mesh_certificate_policy;
+    c->lan_certificate_policy = owned && owned->lan_certificate_clock;
+    if (c->lan_certificate_policy) {
+        c->certificate_time = *owned->lan_certificate_clock;
+        verify_at = certificate_now(c);
+        if (verify_at <= 0)
+            return configure_failed("LAN certificate clock", MBEDTLS_ERR_X509_INVALID_DATE);
+    }
     int (*read_der)(void *, unsigned, uint8_t **, size_t *) = owned ? owned->read_der : NULL;
     int (*read_range)(void *, unsigned, size_t, uint8_t *, size_t, const uint8_t[32]) =
         owned ? owned->read_der_range : NULL;
@@ -2792,7 +2805,8 @@ static int finish_accept_peer(wendy_pki_connection *c, const char *tenant, bool 
         c->operator_expires = expiry;
     c->peer_role = role;
     if (owned) {
-        if (pki_limit_session(c, certificate_now(c), esp_timer_get_time()))
+        time_t now = certificate_now(c);
+        if (now <= 0 || pki_limit_session(c, now, esp_timer_get_time()))
             return -1;
         release_verified_paths(c);
     }
