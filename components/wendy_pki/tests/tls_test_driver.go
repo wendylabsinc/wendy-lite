@@ -111,7 +111,7 @@ func main() {
 	_, keyDER, serverPEM := leaf("device", time.Now().Add(time.Hour), []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}, tenant+"device/00000000-0000-4000-8000-000000000004", rootKey, root, 0)
 	must(os.WriteFile(filepath.Join(directory, "key.der"), keyDER, 0600))
 	must(os.WriteFile(filepath.Join(directory, "server.pem"), serverPEM, 0600))
-	cases := []string{"valid", "wrong-tenant", "wrong-role", "wrong-eku", "expired", "untrusted", "no-client", "tls12", "truncate", "extra", "intermediate", "intermediate-key-usage", "intermediate-not-ca", "intermediate-path-length", "intermediate-expired", "intermediate-sha1", "relay-valid", "relay-operator-expiry", "relay-device-expiry", "relay-wrong-key", "relay-old", "relay-wlg2", "relay-truncated", "relay-expired", "relay-long-presentation", "relay-device-client",
+	cases := []string{"valid", "wrong-tenant", "wrong-role", "wrong-eku", "expired", "untrusted", "no-client", "tls12", "truncate", "extra", "intermediate", "intermediate-key-usage", "intermediate-not-ca", "intermediate-path-length", "intermediate-expired", "intermediate-sha1", "relay-valid", "relay-operator-expiry", "relay-device-expiry", "relay-wrong-key", "relay-old", "relay-wlg2", "relay-truncated", "relay-expired", "relay-issued-ahead", "relay-issued-future", "relay-long-presentation", "relay-device-client",
 		"lan-operator", "lan-lite-marked-operator", "lan-lite-marked-operator-extra-eku", "lan-device", "lan-device-wrong-tenant", "lan-device-wrong-eku", "lan-device-missing-eku",
 		"lan-device-ca", "lan-device-duplicate-uri", "lan-device-extra-uri", "lan-device-missing-uri",
 		"lan-device-expired", "lan-device-future", "lan-device-untrusted", "lan-device-tampered", "lan-no-client",
@@ -238,7 +238,7 @@ func main() {
 		relay := strings.HasPrefix(name, "relay-") && name != "relay-device-client"
 		if relay {
 			mode = "relay-reject"
-			if name == "relay-valid" || name == "relay-operator-expiry" || name == "relay-device-expiry" {
+			if name == "relay-valid" || name == "relay-operator-expiry" || name == "relay-device-expiry" || name == "relay-issued-ahead" {
 				mode = "relay"
 			}
 			args[3] = mode
@@ -247,6 +247,13 @@ func main() {
 			issued := time.Now().Unix()
 			if name == "relay-expired" {
 				issued -= 120
+			}
+			// The device tolerates a clock up to 60 seconds behind the issuer's.
+			if name == "relay-issued-ahead" {
+				issued += 30
+			}
+			if name == "relay-issued-future" {
+				issued += 65
 			}
 			presentBy := issued + 60
 			if name == "relay-long-presentation" {
@@ -308,7 +315,7 @@ func main() {
 			if name == "relay-device-expiry" {
 				deviceExpiry = time.Now().Add(120 * time.Second).Unix()
 			}
-			sessionExpiry := min(issued+1800, expiry.Unix(), deviceExpiry)
+			sessionExpiry := min(issued+1800, time.Now().Unix()+1800, expiry.Unix(), deviceExpiry)
 			args = append(args, trustPath, fmt.Sprint(deviceExpiry), fmt.Sprint(sessionExpiry))
 			if name == "relay-truncated" {
 				grant = grant[:len(grant)-1]
