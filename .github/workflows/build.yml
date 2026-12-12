@@ -85,6 +85,11 @@ jobs:
           echo "FW_VERSION=${VERSION}" >> "$GITHUB_ENV"
           cat version.defaults
 
+      - name: Test P4 cache-safe stack backport
+        if: matrix.board_cfg == 'dfr1172_firebeetle_native'
+        shell: bash
+        run: python cmake/tests/spi_flash_stack_test.py --idf "$IDF_PATH"
+
       - name: Build firmware
         shell: bash
         env:

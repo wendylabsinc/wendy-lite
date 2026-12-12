@@ -26,6 +26,7 @@ fetch that component over git get it too:
 | `components/wendy_pki/patches/esp-pqc-*.patch` | wendy_pki, when `CONFIG_MBEDTLS_USE_BUNDLED_PQC` is set |
 | `components/wendy_ble/patches/idf-nimble-*.patch` | wendy_ble, when `CONFIG_BT_NIMBLE_ENABLED` is set |
 | `components/wendy_wasm/patches/wamr-*.patch` | wendy_wasm, when WAMR is in the build |
+| `components/wendy_core/patches/idf-spi-flash-spm-stack.patch` | wendy_core, on dual-core ESP32-P4 flash builds |
 
 The `mosaico-*.patch` files in this directory are used only by
 `samples/mosaico_dashboard`.
@@ -46,6 +47,22 @@ file. That produces firmware without the CA-verification and TLS-fragmentation
 fixes below. The `dependency_patches_in_checkout` host test checks application
 and reconfiguration inside a Git checkout, and verifies that the original
 dependency stays unchanged.
+
+## ESP32-P4 cache-safe stacks
+
+ESP-IDF 6.0.3 can allocate a task stack from the P4's internal SPM heap, but
+its cache-disable stack check only accepts DRAM and optional RTC RAM. This
+causes a startup assertion/reset when an SPM-backed task accesses flash.
+The backport is Espressif's three-line correction from
+[7a2d687f](https://github.com/espressif/esp-idf/commit/7a2d687f539b6a8704b57307ed39e6c17ac05ebc)
+([IDFGH-18199](https://github.com/espressif/esp-idf/issues/19020)). It accepts
+SPM without permitting external RAM stacks or disabling the assertion.
+
+`wendy_core` redirects only `cache_utils.c` to a build-local patched copy,
+preserving IDF's per-source compiler options. Stock firmware and native apps
+receive the fix automatically. An IDF already containing this exact correction
+is left unchanged; an incompatible source layout fails configuration for review.
+No task-stack size or heap-allocation settings are changed.
 
 ## TLS certificate transmission
 
