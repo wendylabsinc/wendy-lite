@@ -3,6 +3,8 @@ project(wendy_nimble_sdk_tests NONE)
 enable_testing()
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(WENDY_TEST_IDF_PATH "$ENV{IDF_PATH}" CACHE PATH "Unmodified supported ESP-IDF checkout")
+add_test(NAME spi_flash_spm_stack COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_LIST_DIR}/spi_flash_stack_test.py" --idf "${WENDY_TEST_IDF_PATH}")
 if(NOT EXISTS "${WENDY_TEST_IDF_PATH}/components/bt/host/nimble/nimble/nimble/host/src/ble_l2cap_coc.c")
     message(FATAL_ERROR "Set WENDY_TEST_IDF_PATH or IDF_PATH to a supported ESP-IDF checkout")
 endif()
