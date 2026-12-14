@@ -93,6 +93,8 @@ static void audio_loop_task(void *arg)
 {
     for (;;) {
         xEventGroupWaitBits(s_events, START_BIT, pdTRUE, pdFALSE, portMAX_DELAY);
+        // Clear the previous stop before publishing the new active client.
+        xEventGroupClearBits(s_events, STOP_BIT);
 
         taskENTER_CRITICAL(&s_lock);
         bool valid = s_pending_valid;
@@ -113,7 +115,6 @@ static void audio_loop_task(void *arg)
         }
 
         ESP_LOGI(TAG, "starting stream for client %d channel %" PRIu32, client_id, channel_id);
-        xEventGroupClearBits(s_events, STOP_BIT);
         enum wendy_sensor_result begun = wendy_sensor_stream_begin(client_id, channel_id);
         if (begun != WENDY_SENSOR_OK) {
             ESP_LOGW(TAG, "stream begin refused for client %d channel %" PRIu32 ": %d",
