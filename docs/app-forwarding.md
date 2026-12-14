@@ -33,6 +33,13 @@ TCP, including HTTP streaming and protocol upgrades, with four active
 connections across the device. It uses the existing authenticated WendyCom
 Cloud relay; no WendyOS gateway is needed. The command never updates firmware.
 
+The socket backend is shared with Wendy Net app streams: `wendy_net_common`
+provides the existing numeric-address connection, nonblocking I/O, and TCP
+half-close operations. WendyCom adds its bounded wire protocol and native-port
+admission; it does not start a second mesh or TLS stack. Native registration is
+separate from the existing WASM guest listener registry because these servers
+are owned by the native app, not by a WASM guest.
+
 ## Local verification
 
 ```sh

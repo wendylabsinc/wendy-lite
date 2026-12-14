@@ -1,12 +1,8 @@
 #include "wendy_app_forward.h"
 #include "wendy_com_app_forward.h"
-#include <arpa/inet.h>
-#include <errno.h>
-#include <fcntl.h>
+#include "wendy_net_tcp.h"
 #include <pthread.h>
 #include <string.h>
-#include <sys/select.h>
-#include <sys/socket.h>
 #include <unistd.h>
 
 enum { PROBE, OPEN, READY, READ, WRITE, SHUTDOWN, CLOSE };
@@ -59,21 +55,12 @@ void wcom_app_disconnect(int link_id)
 static int ready(struct flow *f)
 {
     if (!f->connecting) return OK;
-    fd_set writing;
-    FD_ZERO(&writing);
-    FD_SET(f->fd, &writing);
-    struct timeval now = {0};
-    int result = select(f->fd + 1, NULL, &writing, NULL, &now);
+    int result = wn_tcp_connected(f->fd);
     if (!result) return AGAIN;
-    int error = 0;
-    socklen_t size = sizeof error;
-    if (result < 0 || getsockopt(f->fd, SOL_SOCKET, SO_ERROR, &error, &size) || error)
-        return FAILED;
+    if (result < 0) return FAILED;
     f->connecting = false;
     return OK;
 }
-
-static bool would_block(void) { return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR; }
 
 size_t wcom_app_exchange(int link_id, uint8_t *b, size_t size)
 {
@@ -99,20 +86,12 @@ size_t wcom_app_exchange(int link_id, uint8_t *b, size_t size)
         status = BUSY;
         if (f || !unused) goto done;
         status = FAILED;
-        int fd = socket(AF_INET, SOCK_STREAM, 0);
+        bool connecting;
+        int fd = wn_tcp_connect("127.0.0.1", port, &connecting);
         if (fd < 0) goto done;
-        if (fd >= FD_SETSIZE || fcntl(fd, F_SETFL, O_NONBLOCK) < 0) { close(fd); goto done; }
-#ifdef SO_NOSIGPIPE
-        int no_sigpipe = 1;
-        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe, sizeof no_sigpipe);
-#endif
-        struct sockaddr_in address = {.sin_family = AF_INET, .sin_port = htons(port),
-                                     .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
-        int connected = connect(fd, (struct sockaddr *)&address, sizeof address);
-        if (connected && errno != EINPROGRESS) { close(fd); goto done; }
-        *unused = (struct flow){.used = true, .connecting = connected != 0,
+        *unused = (struct flow){.used = true, .connecting = connecting,
                                 .link = link_id, .fd = fd, .id = id, .port = port};
-        status = connected ? AGAIN : OK;
+        status = connecting ? AGAIN : OK;
     } else if (op == CLOSE && size == 2) {
         if (f) release(f);
         status = OK;
@@ -123,20 +102,15 @@ size_t wcom_app_exchange(int link_id, uint8_t *b, size_t size)
         if (status == FAILED) { release(f); goto done; }
         if (status != OK) goto done;
         if (op == READ) {
-            ssize_t n = recv(f->fd, b + 3, WCOM_APP_CHUNK, 0);
+            ssize_t n = wn_tcp_read(f->fd, b + 3, WCOM_APP_CHUNK);
             if (n > 0) result += n;
-            else status = !n ? EOF_REACHED : would_block() ? AGAIN : FAILED;
+            else status = !n ? EOF_REACHED : n == WN_TCP_AGAIN ? AGAIN : FAILED;
         } else if (op == WRITE) {
-#ifdef MSG_NOSIGNAL
-            const int flags = MSG_NOSIGNAL;
-#else
-            const int flags = 0;
-#endif
-            ssize_t n = send(f->fd, b + 2, size - 2, flags);
+            ssize_t n = wn_tcp_write(f->fd, b + 2, size - 2);
             if (n > 0) { b[3] = n >> 8; b[4] = n; result = 5; }
-            else status = n < 0 && would_block() ? AGAIN : FAILED;
+            else status = n == WN_TCP_AGAIN ? AGAIN : FAILED;
         } else if (op == SHUTDOWN) {
-            status = shutdown(f->fd, SHUT_WR) ? FAILED : OK;
+            status = wn_tcp_shutdown_write(f->fd) ? FAILED : OK;
         }
         if (status == FAILED) release(f);
     }

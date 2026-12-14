@@ -1,4 +1,5 @@
 #include "actor_driver.h"
+#include "wendy_net_tcp.h"
 #include "wake_lifetime.h"
 #include "wendy_pki_work.h"
 #include "lwip/sockets.h"
@@ -141,54 +142,12 @@ int wnad_channel_io(struct wna_channel *c, int fd, const struct wendy_pki_stream
     }
     return progress;
 }
-bool wnad_prepare_socket(int fd)
-{
-    int yes = 1;
-    return fd >= 0 && fd < FD_SETSIZE && fcntl(fd, F_SETFL, O_NONBLOCK) >= 0 &&
-           !setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof yes);
-}
+bool wnad_prepare_socket(int fd) { return wn_tcp_prepare(fd); }
 int wnad_connect(const char *host, unsigned port, bool *connecting)
 {
-    char service[6];
-    snprintf(service, sizeof service, "%u", port);
-    struct addrinfo hints = {.ai_family = AF_UNSPEC,
-                             .ai_socktype = SOCK_STREAM,
-                             .ai_flags = AI_NUMERICHOST},
-                    *address = NULL;
-    if (getaddrinfo(host, service, &hints, &address))
-        return -1;
-    int fd = socket(address->ai_family, SOCK_STREAM, 0);
-    if (fd < 0) {
-        freeaddrinfo(address);
-        return -1;
-    }
-    if (!wnad_prepare_socket(fd)) {
-        close(fd);
-        freeaddrinfo(address);
-        return -1;
-    }
-    int r = connect(fd, address->ai_addr, address->ai_addrlen);
-    freeaddrinfo(address);
-    if (r && errno != EINPROGRESS) {
-        close(fd);
-        return -1;
-    }
-    *connecting = r != 0;
-    return fd;
+    return wn_tcp_connect(host, port, connecting);
 }
-int wnad_connected(int fd)
-{
-    fd_set wr;
-    FD_ZERO(&wr);
-    FD_SET(fd, &wr);
-    struct timeval zero = {0};
-    int r = select(fd + 1, NULL, &wr, NULL, &zero);
-    if (r <= 0)
-        return r;
-    int error = 0;
-    socklen_t size = sizeof error;
-    return getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size) || error ? -1 : 1;
-}
+int wnad_connected(int fd) { return wn_tcp_connected(fd); }
 bool wnad_handshake_claim(void *owner)
 {
     return wendy_pki_handshake_claim(owner);

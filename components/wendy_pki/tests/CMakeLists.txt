@@ -51,7 +51,7 @@ set(PKI_TLS ../src/wendy_pki_tls.c)
 add_library(cert_bundle STATIC ../../wendy_conf/src/wendy_cert_bundle.c)
 target_include_directories(cert_bundle PUBLIC ../../wendy_conf/include)
 target_link_libraries(cert_bundle PUBLIC tfpsacrypto)
-add_library(net_common STATIC ../../wendy_net_common/src/memory.c ../../wendy_net_common/src/runtime_memory.c ../../wendy_net_common/src/binary.c)
+add_library(net_common STATIC ../../wendy_net_common/src/tcp.c ../../wendy_net_common/src/memory.c ../../wendy_net_common/src/runtime_memory.c ../../wendy_net_common/src/binary.c)
 target_include_directories(net_common PUBLIC ../../wendy_net_common/include)
 target_link_libraries(net_common PUBLIC Threads::Threads)
 add_library(pki STATIC ../src/wendy_pki_resumption.c ../src/wendy_pki_session_store.c ../src/wendy_pki_est.c ../src/wendy_pki_clock_observation.c ../src/wendy_pki_certificate_time.c ../src/wendy_pki_operator_crypto.c ../src/wendy_pki_issuers.c ../src/wendy_pki_work.c ../src/wendy_pki_tls_input.c ../src/wendy_pki_public_read.c ../src/wendy_pki_public_index.c ${PKI_VERIFIER} ../src/wendy_lite_grant.c ../src/wendy_lite_authority.c ../src/wendy_pki_crypto.c ../src/wendy_operator_auth.c ../src/wendy_pki_mesh_crypto.c)
@@ -437,6 +437,7 @@ foreach(profile p256 mldsa65)
 endforeach()
 
 add_executable(app_actor_success_test ../../wendy_net_peer/tests/app_actor_success_test.c
+    ../../wendy_net_common/src/tcp.c
     ../../wendy_net_peer/src/actor.c ../../wendy_net_peer/src/protocol.c ../../wendy_net_peer/src/binary.c
     ../../wendy_net_common/src/binary.c ../../wendy_net_common/src/memory.c ../../wendy_net_common/src/runtime_memory.c)
 target_include_directories(app_actor_success_test BEFORE PRIVATE ../../wendy_net_peer/tests/app_stubs
