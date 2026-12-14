@@ -37,6 +37,7 @@ foreach(scenario parallel independent_links busy cancel cancel_deferred disconne
 endforeach()
 
 add_executable(routed_stream_success_test routed_stream_success_test.c usb_mesh_sim.c ../src/wendy_com_stdio_pump.c ../src/wendy_com_usb_mesh.c ../src/wendy_com_uart.c
+    ../src/wendy_com_app_forward.c
     ../../wendy_net_peer/src/topology_record.c
     ../src/wendy_com_msg.pb.c ../src/sensorlink.pb.c
     ../../nanopb/pb_common.c ../../nanopb/pb_encode.c ../../nanopb/pb_decode.c)
@@ -77,6 +78,7 @@ target_compile_options(hosted_companion_test PRIVATE -UNDEBUG -Wall -Wextra -Wer
 add_test(NAME hosted_companion COMMAND hosted_companion_test)
 
 add_executable(wendy_com_permissions_test permissions_test.c
+    ../src/wendy_com_app_forward.c
     ../src/wendy_com_msg.pb.c ../src/sensorlink.pb.c
     ../../nanopb/pb_common.c ../../nanopb/pb_encode.c ../../nanopb/pb_decode.c)
 target_include_directories(wendy_com_permissions_test PRIVATE stubs ../../wendy_pki/tests/stubs
@@ -87,6 +89,20 @@ target_compile_definitions(wendy_com_permissions_test PRIVATE CONFIG_WENDY_COM_T
 target_compile_options(wendy_com_permissions_test PRIVATE -UNDEBUG -Wall -Wextra -Werror
     -Wno-unused-parameter -Wno-unused-function -Wno-unused-result)
 add_test(NAME wendy_com_permissions COMMAND wendy_com_permissions_test)
+target_link_libraries(wendy_com_permissions_test PRIVATE Threads::Threads)
+
+add_executable(app_forward_test app_forward_test.c ../src/wendy_com_app_forward.c)
+target_include_directories(app_forward_test PRIVATE ../include)
+target_compile_options(app_forward_test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+target_link_libraries(app_forward_test PRIVATE Threads::Threads)
+add_test(NAME app_forward COMMAND app_forward_test)
+set_tests_properties(app_forward PROPERTIES TIMEOUT 10)
+
+# Host-only wire endpoint for the CLI's opt-in cross-repository HTTP test.
+add_executable(app_forward_fixture app_forward_fixture.c ../src/wendy_com_app_forward.c)
+target_include_directories(app_forward_fixture PRIVATE ../include)
+target_compile_options(app_forward_fixture PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+target_link_libraries(app_forward_fixture PRIVATE Threads::Threads)
 
 add_executable(usb_mesh_test usb_mesh_test.c ../src/wendy_com_usb_mesh.c)
 target_include_directories(usb_mesh_test PRIVATE ../include ../../wendy_stdio/tests/stubs)

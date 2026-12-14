@@ -7,6 +7,7 @@
 #include "wendy_com_agent.h"
 #include "wendy_com_link.h"
 #include "wendy_com_usb_mesh.h"
+#include "wendy_com_app_forward.h"
 #include "wendy_com_cmd.h"
 #include "wendy_pki.h"
 #include "wendy_conf.h"
@@ -800,6 +801,16 @@ static void _done_recv_body(int link_id, const struct wcom_rx_chunk *chunk, bool
         return;
     }
 #endif
+    if (link->header.category == WCOM_APP_CATEGORY) {
+        if (link->permission != WCOM_LINK_PERMISSION_FULL || wendy_pki_reset_in_progress()) {
+            wcom_app_disconnect(link_id);
+            wcom_close(link_id);
+            return;
+        }
+        size_t size = wcom_app_exchange(link_id, chunk->data, chunk->size);
+        _start_sending_msg(link, chunk->data, size, WCOM_APP_CATEGORY);
+        return;
+    }
     _process_message(link, chunk->data, chunk->size);
 }
 
@@ -847,7 +858,14 @@ static void _start_recv_body(struct _agent_link *link)
         return;
     }
 #endif
-    if (link->header.category != 0 && !mesh) {
+    bool app = link->header.category == WCOM_APP_CATEGORY && !link->rx_channel &&
+               link->handshake_done && link->permission == WCOM_LINK_PERMISSION_FULL &&
+               !wendy_pki_reset_in_progress();
+    if (app && body_size > WCOM_APP_BODY) {
+        wcom_close(link->link_id);
+        return;
+    }
+    if (link->header.category != 0 && !mesh && !app) {
         link->discard_remaining = body_size;
         _discard_body(link);
         return;
@@ -858,7 +876,7 @@ static void _start_recv_body(struct _agent_link *link)
         wcom_close(link->link_id);
         return;
     }
-    link->rx_chunk.data = _get_buffer(link, mesh ? WCOM_USB_BODY : body_size);
+    link->rx_chunk.data = _get_buffer(link, app ? WCOM_APP_BODY : mesh ? WCOM_USB_BODY : body_size);
     if (!link->rx_chunk.data) {
         wcom_close(link->link_id);
         return;
@@ -935,6 +953,7 @@ static void _on_link_state_changed(
         for (int i = 0; i < WCOM_LINK_COUNT; i++) {
             struct _agent_link *link = &_links[i];
             if (link->link_id == link_id) {
+                wcom_app_disconnect(link_id);
 #if CONFIG_WENDY_NET_USB
                 wcom_usb_disconnect(link_id);
 #endif
