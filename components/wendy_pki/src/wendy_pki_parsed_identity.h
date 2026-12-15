@@ -26,6 +26,12 @@ bool pki_certificate_self_issued(const mbedtls_x509_crt *cert);
 bool pki_classical_lite_issuer(const mbedtls_x509_crt *cert, const char *tenant);
 bool pki_classical_lite_leaf(const mbedtls_x509_crt *cert, const char *tenant);
 bool pki_lite_device_ca(const mbedtls_x509_crt *cert, const char *tenant);
+/* The tenant's pinned Lite Device CA in either form: the self-signed twin, or
+ * the P-256 CA (pathLen 0) issued with ECDSA-SHA256 by the tenant Lite parent,
+ * which boards never hold. The ML-DSA-signed copy of that CA is neither. */
+bool pki_lite_device_anchor(const mbedtls_x509_crt *cert, const char *tenant);
+/* The issued form above, for any tenant. */
+bool pki_issued_lite_device_ca(const mbedtls_x509_crt *cert);
 bool pki_lite_issuer_path(const mbedtls_x509_crt *chain, const char *tenant);
 
 struct wendy_pki_mesh_peer;

@@ -5,6 +5,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -60,8 +61,26 @@ func main() {
 	rootKey, err := newIssuer()
 	must(err)
 	root := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "test root"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
-	rootDER, err := x509.CreateCertificate(rand.Reader, root, root, rootKey.Public(), rootKey)
-	must(err)
+	// WENDY_TEST_LITE_ANCHOR=issued: the pinned anchors are not self-signed but
+	// issued by a parent that the board never receives, as pki-core serves
+	// the Lite CAs to firmware that sends X-Wendy-Lite-Anchor: issued.
+	selfSign := func(template *x509.Certificate, key crypto.Signer) []byte {
+		parent, signer := template, key
+		if os.Getenv("WENDY_TEST_LITE_ANCHOR") == "issued" {
+			parentKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+			must(err)
+			parent = &x509.Certificate{SerialNumber: big.NewInt(99), Subject: pkix.Name{CommonName: "undelivered Lite parent"}, NotBefore: template.NotBefore, NotAfter: template.NotAfter, IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+			parent.SubjectKeyId = []byte{1, 2, 3, 4}
+			signer = parentKey
+		}
+		der, err := x509.CreateCertificate(rand.Reader, template, parent, key.Public(), signer)
+		must(err)
+		return der
+	}
+	rootDER := selfSign(root, rootKey)
+	if parsed, err := x509.ParseCertificate(rootDER); err == nil && !bytes.Equal(parsed.RawIssuer, parsed.RawSubject) {
+		fmt.Println("anchors are issued, not self-signed")
+	}
 	rootPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: rootDER})
 	must(os.WriteFile(filepath.Join(directory, "root.pem"), rootPEM, 0600))
 	pool := x509.NewCertPool()
@@ -70,8 +89,7 @@ func main() {
 	must(err)
 	liteRoot := *root
 	liteRoot.Subject = pkix.Name{CommonName: "separate Lite operator authority"}
-	liteRootDER, err := x509.CreateCertificate(rand.Reader, &liteRoot, &liteRoot, liteRootKey.Public(), liteRootKey)
-	must(err)
+	liteRootDER := selfSign(&liteRoot, liteRootKey)
 	must(os.WriteFile(filepath.Join(directory, "lite-root.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: liteRootDER}), 0600))
 	leaf := func(name string, expiry time.Time, usages []x509.ExtKeyUsage, uri string, issuer crypto.Signer, parent *x509.Certificate, signature x509.SignatureAlgorithm) (tls.Certificate, []byte, []byte) {
 		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -809,12 +827,19 @@ func exerciseEnrollmentHTTP(directory string, broker tls.Certificate, deviceRoot
 	const headerName = "X-Wendy-Lite-Operator-Authority"
 	const authority = "dGVzdC1saXRlLWF1dGhvcml0eQ=="
 	for _, tc := range []struct {
-		name, header, expected                      string
+		name, header, expected, est                 string
 		renew, reject, truncate, untrusted, chunked bool
 		status, body                                int
 	}{
 		{name: "fragmented mixed-case header", header: "x-WeNdY-LiTe-OpErAtOr-AuThOrItY: " + authority + "\r\n", expected: authority},
 		{name: "renewal header", header: headerName + ": " + authority + "\r\n", expected: authority, renew: true},
+		// The X-Wendy-Lite-Anchor ack is informational; any value keeps the authority.
+		{name: "issued anchor ack", header: "X-Wendy-Lite-Anchor: issued\r\n" + headerName + ": " + authority + "\r\n", expected: authority},
+		{name: "renewal anchor ack", header: headerName + ": " + authority + "\r\nx-wendy-lite-anchor: issued\r\n", expected: authority, renew: true},
+		{name: "unknown anchor ack", header: "X-Wendy-Lite-Anchor: " + strings.Repeat("issued", 20) + "\r\n" + headerName + ": " + authority + "\r\n", expected: authority},
+		// EST requests: only the Lite cacerts request carries the selector.
+		{name: "Lite EST selector", est: "lite", status: 404, reject: true},
+		{name: "regular EST selector", est: "regular", status: 404, reject: true},
 		{name: "missing header"},
 		{name: "maximum header", header: headerName + ": " + strings.Repeat("A", 4096) + "\r\n", expected: strings.Repeat("A", 4096)},
 		{name: "oversized header", header: headerName + ": " + strings.Repeat("A", 4097) + "\r\n", reject: true},
@@ -845,6 +870,9 @@ func exerciseEnrollmentHTTP(directory string, broker tls.Certificate, deviceRoot
 		}
 		if tc.reject {
 			mode = "http-reject"
+		}
+		if tc.est != "" {
+			mode = "http-est-" + tc.est
 		}
 		if tc.expected != "" {
 			expectedPath = filepath.Join(directory, "expected-header")
@@ -879,10 +907,18 @@ func exerciseEnrollmentHTTP(directory string, broker tls.Certificate, deviceRoot
 			body, err := io.ReadAll(request.Body)
 			must(err)
 			request.Body.Close()
-			if request.Method != "POST" || string(body) != "{}" {
+			selector := request.Header.Values("X-Wendy-Lite-Anchor")
+			if tc.est != "" {
+				if request.Method != "GET" || len(body) != 0 || (tc.est == "lite") != (len(selector) == 1 && selector[0] == "issued") ||
+					(tc.est == "regular" && len(selector) != 0) {
+					panic(fmt.Sprintf("unexpected %s EST request: %s %v", tc.est, request.Method, selector))
+				}
+			} else if request.Method != "POST" || string(body) != "{}" {
 				panic("unexpected enrollment HTTP request")
+			} else if len(selector) != 1 || selector[0] != "issued" {
+				panic(fmt.Sprintf("enrollment request without the Lite anchor selector: %v", selector))
 			}
-			if !tc.renew && request.Header.Get("Authorization") != "Bearer test-token" {
+			if tc.est == "" && !tc.renew && request.Header.Get("Authorization") != "Bearer test-token" {
 				panic("missing enrollment token")
 			}
 			if tc.renew && request.Header.Get("Authorization") != "" {

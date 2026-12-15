@@ -4,10 +4,12 @@
 package main
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -124,77 +126,105 @@ func main() {
 	rootDER := issue(root, root, rootKey, rootKey)
 	encoded := base64.StdEncoding.EncodeToString
 	authority("valid-pathlen-zero", encoded(rootDER), rootDER, true)
-	for _, name := range []string{
-		"not-ca", "missing-basic-constraints", "missing-key-usage", "wrong-key-usage", "extra-key-usage",
-		"omitted-path-length", "unlimited-path-length", "positive-path-length", "negative-path-length",
-		"not-self-issued", "wrong-self-signature", "p384-key", "rsa-key", "ed25519-key", "sha384-signature",
-		"expired", "future", "tampered", "truncated", "extra-der", "two-authorities",
-	} {
-		template := certificate()
-		parent := template
-		var key, signer crypto.Signer = rootKey, rootKey
-		valid := false
-		switch name {
-		case "not-ca":
-			template.IsCA = false
-			template.MaxPathLenZero = false
-		case "missing-basic-constraints":
-			template.BasicConstraintsValid = false
-		case "omitted-path-length":
-			template.MaxPathLenZero = false
-		case "unlimited-path-length":
-			template.MaxPathLen, template.MaxPathLenZero = -1, false
-		case "positive-path-length":
-			template.MaxPathLen, template.MaxPathLenZero = 1, false
-		case "negative-path-length":
-			extension(template, asn1.ObjectIdentifier{2, 5, 29, 19}, true, struct {
-				IsCA       bool
-				MaxPathLen int
-			}{true, -1})
-		case "missing-key-usage":
-			template.KeyUsage = 0
-		case "wrong-key-usage":
-			template.KeyUsage = x509.KeyUsageDigitalSignature
-		case "extra-key-usage":
-			template.KeyUsage |= x509.KeyUsageCRLSign
-			valid = true
-		case "not-self-issued":
-			parent = certificate()
-			parent.Subject.CommonName = "Other issuer"
-		case "wrong-self-signature":
-			signer = otherKey
-		case "p384-key":
-			key = newKey(elliptic.P384())
-			signer = key
-		case "rsa-key":
-			key, err = rsa.GenerateKey(rand.Reader, 2048)
-			must(err)
-			signer, template.SignatureAlgorithm = key, x509.SHA256WithRSA
-		case "ed25519-key":
-			_, key, err = ed25519.GenerateKey(rand.Reader)
-			must(err)
-			signer, template.SignatureAlgorithm = key, x509.PureEd25519
-		case "sha384-signature":
-			template.SignatureAlgorithm = x509.ECDSAWithSHA384
-		case "expired":
-			template.NotAfter = time.Now().Add(-time.Minute)
-			valid = true // The boot clock is not authenticated during enrollment.
-		case "future":
-			template.NotBefore = time.Now().Add(time.Minute)
-			valid = true
+	// The issued form (X-Wendy-Lite-Anchor: issued): same key and subject,
+	// signed by the tenant's Lite parent, which the board never receives.
+	parentKey := newKey(elliptic.P256())
+	liteParent := certificate()
+	liteParent.Subject.CommonName = "Lite test parent"
+	liteParent.SubjectKeyId = []byte{1, 2, 3, 4}
+	rsaParentKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	must(err)
+	issuedDER := issue(root, liteParent, rootKey, parentKey)
+	authority("issued-pathlen-zero", encoded(issuedDER), issuedDER, true)
+	for _, form := range []string{"self-signed", "issued"} {
+		for _, name := range []string{
+			"not-ca", "missing-basic-constraints", "missing-key-usage", "wrong-key-usage", "extra-key-usage",
+			"omitted-path-length", "unlimited-path-length", "positive-path-length", "negative-path-length",
+			"wrong-self-signature", "p384-key", "rsa-key", "ed25519-key", "sha384-signature",
+			"rsa-parent", "expired", "future", "tampered", "truncated", "extra-der", "two-authorities",
+		} {
+			template := certificate()
+			parent := template
+			var key, signer crypto.Signer = rootKey, rootKey
+			issued := form == "issued"
+			if issued {
+				if name == "wrong-self-signature" {
+					continue // Self-signature properties of the twin only.
+				}
+				parent, signer = liteParent, parentKey
+			} else if name == "rsa-parent" {
+				continue
+			}
+			valid := false
+			switch name {
+			case "not-ca":
+				template.IsCA = false
+				template.MaxPathLenZero = false
+			case "missing-basic-constraints":
+				template.BasicConstraintsValid = false
+			case "omitted-path-length":
+				template.MaxPathLenZero = false
+			case "unlimited-path-length":
+				template.MaxPathLen, template.MaxPathLenZero = -1, false
+			case "positive-path-length":
+				template.MaxPathLen, template.MaxPathLenZero = 1, false
+			case "negative-path-length":
+				extension(template, asn1.ObjectIdentifier{2, 5, 29, 19}, true, struct {
+					IsCA       bool
+					MaxPathLen int
+				}{true, -1})
+			case "missing-key-usage":
+				template.KeyUsage = 0
+			case "wrong-key-usage":
+				template.KeyUsage = x509.KeyUsageDigitalSignature
+			case "extra-key-usage":
+				template.KeyUsage |= x509.KeyUsageCRLSign
+				valid = true
+			case "wrong-self-signature":
+				signer = otherKey
+			case "p384-key":
+				key = newKey(elliptic.P384())
+				if !issued {
+					signer = key
+				}
+			case "rsa-key":
+				key, err = rsa.GenerateKey(rand.Reader, 2048)
+				must(err)
+				if !issued {
+					signer, template.SignatureAlgorithm = key, x509.SHA256WithRSA
+				}
+			case "ed25519-key":
+				_, key, err = ed25519.GenerateKey(rand.Reader)
+				must(err)
+				if !issued {
+					signer, template.SignatureAlgorithm = key, x509.PureEd25519
+				}
+			case "sha384-signature":
+				template.SignatureAlgorithm = x509.ECDSAWithSHA384
+			case "rsa-parent":
+				signer, template.SignatureAlgorithm = rsaParentKey, x509.SHA256WithRSA
+			case "expired":
+				template.NotAfter = time.Now().Add(-time.Minute)
+				valid = true // The boot clock is not authenticated during enrollment.
+			case "future":
+				template.NotBefore = time.Now().Add(time.Minute)
+				valid = true
+			}
+			der := issue(template, parent, key, signer)
+			switch name {
+			case "tampered":
+				der[len(der)-1] ^= 1
+				// The issued form's signature cannot be checked without its parent.
+				valid = issued
+			case "truncated":
+				der = der[:len(der)-1]
+			case "extra-der":
+				der = append(der, 0)
+			case "two-authorities":
+				der = append(der, rootDER...)
+			}
+			authority(form+"-"+name, encoded(der), der, valid)
 		}
-		der := issue(template, parent, key, signer)
-		switch name {
-		case "tampered":
-			der[len(der)-1] ^= 1
-		case "truncated":
-			der = der[:len(der)-1]
-		case "extra-der":
-			der = append(der, 0)
-		case "two-authorities":
-			der = append(der, rootDER...)
-		}
-		authority(name, encoded(der), der, valid)
 	}
 
 	// Control DER size despite the one-byte variation in ECDSA signatures.
@@ -242,6 +272,98 @@ func main() {
 		index := strings.IndexByte(alphabet, canonical[last])
 		noncanonical := canonical[:last] + string(alphabet[index+1]) + canonical[last+1:]
 		authority(fmt.Sprintf("noncanonical-padding-%d", size%3), noncanonical, der, false)
+	}
+
+	// The Lite Device CA pin in both forms: the board's own identity and peer
+	// device chains verify against either, including the other form's chain.
+	liteDeviceCA := func(key, signer crypto.Signer, parent *x509.Certificate, change func(*x509.Certificate)) []byte {
+		template := certificate()
+		template.Subject = pkix.Name{CommonName: organization + " Lite Device CA"}
+		template.SubjectKeyId = []byte{9, 9, 9, 9}
+		template.KeyUsage |= x509.KeyUsageCRLSign
+		if change != nil {
+			change(template)
+		}
+		if parent == nil {
+			parent = template
+		}
+		return issue(template, parent, key, signer)
+	}
+	deviceCAKey := newKey(elliptic.P256())
+	twinDER := liteDeviceCA(deviceCAKey, deviceCAKey, nil, nil)
+	issuedCADER := liteDeviceCA(deviceCAKey, parentKey, liteParent, nil)
+	otherKey2 := newKey(elliptic.P256())
+	otherCADER := liteDeviceCA(otherKey2, parentKey, liteParent, nil)
+	const deviceID = "00000000-0000-4000-8000-000000000004"
+	deviceLeafKey := newKey(elliptic.P256())
+	deviceLeaf := operator()
+	deviceLeaf.Subject.CommonName = deviceID
+	deviceLeaf.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth}
+	deviceLeaf.UnknownExtKeyUsage = nil
+	deviceLeaf.URIs = uris(tenant + "device/" + deviceID)
+	twinTemplate, err := x509.ParseCertificate(twinDER)
+	must(err)
+	deviceLeafDER := issue(deviceLeaf, twinTemplate, deviceLeafKey, deviceCAKey)
+	deviceKeyDER, err := x509.MarshalPKCS8PrivateKey(deviceLeafKey)
+	must(err)
+	keyPath := write("device-key.der", deviceKeyDER)
+	join := func(parts ...[]byte) []byte { return bytes.Join(parts, nil) }
+	for _, test := range []struct {
+		name         string
+		chain, roots []byte
+		valid        bool
+	}{
+		{"twin-chain-twin-pin", join(deviceLeafDER, twinDER), twinDER, true},
+		{"issued-chain-issued-pin", join(deviceLeafDER, issuedCADER), issuedCADER, true},
+		{"issued-chain-twin-pin", join(deviceLeafDER, issuedCADER), twinDER, true},
+		{"twin-chain-issued-pin", join(deviceLeafDER, twinDER), issuedCADER, true},
+		{"leaf-issued-pin", deviceLeafDER, issuedCADER, true},
+		{"issued-chain-other-key-pin", join(deviceLeafDER, issuedCADER), otherCADER, false},
+		{"issued-chain-unrelated-pin", join(deviceLeafDER, issuedCADER), rootDER, false},
+	} {
+		expected := "invalid"
+		if test.valid {
+			expected = "valid"
+		}
+		run("device", write(test.name+".chain", test.chain), expected, write(test.name+".roots", test.roots),
+			keyPath, organization, deviceID)
+		fmt.Println("PASS Lite Device CA", test.name)
+	}
+	mldsaKey, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	must(err)
+	mldsaParent := certificate()
+	mldsaParent.Subject.CommonName = organization + " Intermediate CA"
+	mldsaParent.SignatureAlgorithm = 0
+	for _, test := range []struct {
+		name, form string
+		der        []byte
+		valid      bool
+	}{
+		{"twin", "twin", twinDER, true},
+		{"issued", "issued", issuedCADER, true},
+		{"issued-other-tenant", "issued", liteDeviceCA(deviceCAKey, parentKey, liteParent, func(t *x509.Certificate) {
+			t.Subject.CommonName = "3558fd76-afc7-466e-9613-6b715296a526 Lite Device CA"
+		}), false},
+		{"mldsa-signed", "other", liteDeviceCA(deviceCAKey, mldsaKey, mldsaParent, func(t *x509.Certificate) {
+			t.SignatureAlgorithm = 0
+		}), false},
+		{"issued-sha384", "other", liteDeviceCA(deviceCAKey, parentKey, liteParent, func(t *x509.Certificate) {
+			t.SignatureAlgorithm = x509.ECDSAWithSHA384
+		}), false},
+		{"issued-path-length-one", "other", liteDeviceCA(deviceCAKey, parentKey, liteParent, func(t *x509.Certificate) {
+			t.MaxPathLen, t.MaxPathLenZero = 1, false
+		}), false},
+		{"issued-not-ca", "other", liteDeviceCA(deviceCAKey, parentKey, liteParent, func(t *x509.Certificate) {
+			t.IsCA, t.MaxPathLenZero, t.KeyUsage = false, false, x509.KeyUsageDigitalSignature
+		}), false},
+		{"issued-p384", "other", liteDeviceCA(newKey(elliptic.P384()), parentKey, liteParent, nil), false},
+	} {
+		expected := "invalid"
+		if test.valid {
+			expected = "valid"
+		}
+		run("anchor", write("anchor-"+test.name+".der", test.der), expected, organization, test.form)
+		fmt.Println("PASS Lite Device CA anchor", test.name)
 	}
 
 	leafKey := newKey(elliptic.P256())

@@ -331,6 +331,15 @@ int main(int argc, char **argv) {
     unsigned char *key = load(argv[1], &kn), *cert = load(argv[2], &cn), *root = load(argv[3], &rn);
     import_fixture(&cert, &cn);
     import_fixture(&root, &rn);
+    if (argc == 7 && !strncmp(argv[4], "http-est-", 9)) {
+        /* The driver checks the request headers and answers 404. */
+        struct pki_est_stream stream = {0};
+        assert(pki_http_get_est(argv[5], !strcmp(argv[4], "http-est-lite"),
+                                (struct wendy_conf_span){root, rn}, &stream));
+        pki_est_free(&stream);
+        free(key); free(cert); free(root);
+        return 0;
+    }
     if (argc == 7) {
         assert(!strncmp(argv[4], "http-", 5));
         bool renew = !strcmp(argv[4], "http-renew");

@@ -287,12 +287,13 @@ static void prepare_leaf_offers(wendy_pki_connection *c, struct pki_issuer_state
         return;
     state->accepts_lite = c->lite_peer_issuers != NULL;
     for (mbedtls_x509_crt *root = &c->roots; root && root->raw.len; root = root->next) {
-        if (pki_certificate_self_issued(root) && pki_lite_device_ca(root, tenant)) {
+        bool lite_anchor = pki_lite_device_anchor(root, tenant);
+        if (lite_anchor) {
             state->accepts_lite = true;
             if (matching_issuer(&c->certificate, root))
                 state->classical = true;
         }
-        if (pki_certificate_self_issued(root))
+        if (lite_anchor || pki_certificate_self_issued(root))
             continue;
         uint8_t hash[32];
         if (wendy_pki_sha256(root->raw.p, root->raw.len, hash))
@@ -532,8 +533,7 @@ static bool classical_identity(wendy_pki_connection *c, const char *tenant)
     if (!tenant || !c->presented_chain)
         return false;
     for (mbedtls_x509_crt *root = &c->roots; root && root->raw.len; root = root->next)
-        if (pki_certificate_self_issued(root) && pki_lite_device_ca(root, tenant) &&
-            matching_issuer(&c->certificate, root))
+        if (pki_lite_device_anchor(root, tenant) && matching_issuer(&c->certificate, root))
             return true;
     return false;
 }
@@ -999,7 +999,8 @@ static void release_identity_input(struct pki_tls_owned_identity *owned)
     pki_public_chain_free(owned->public_chain);
     memset(owned, 0, sizeof *owned);
 }
-/* Only a self-signed CA is an implicit common root. A locally pinned
+/* Only a self-signed CA (and the pinned Lite Device CA, see below) is an
+ * implicit common root. A locally pinned
  * intermediate may be absent from the remote peer's trust store; keep it in
  * the presentation unless the exact-issuer optimization separately agrees. */
 static bool presented_self_signed_root(mbedtls_x509_crt *cert)
@@ -1026,18 +1027,25 @@ static bool presented_self_signed_root(mbedtls_x509_crt *cert)
                                   cert->MBEDTLS_PRIVATE(sig_md), input, size,
                                   cert->MBEDTLS_PRIVATE(sig).p, cert->MBEDTLS_PRIVATE(sig).len);
 }
-/* Omit only a provable self-signed root exactly present in local trust. */
+/* Omit a provable self-signed root exactly present in local trust, or the
+ * issued Lite Device CA when local trust pins that CA's key and subject in
+ * either form: peers that verify Lite leaves pin it too, as they pin the twin. */
 static void trim_presented_anchor(wendy_pki_connection *c)
 {
     mbedtls_x509_crt *previous = &c->certificate;
     while (previous->next && previous->next->next)
         previous = previous->next;
     mbedtls_x509_crt *tail = previous->next;
-    if (!presented_self_signed_root(tail))
+    bool lite = tail && pki_issued_lite_device_ca(tail);
+    if (!lite && !presented_self_signed_root(tail))
         return;
     for (mbedtls_x509_crt *root = &c->roots; root; root = root->next) {
-        if (root->raw.len && root->raw.len == tail->raw.len &&
-            !memcmp(root->raw.p, tail->raw.p, tail->raw.len)) {
+        if ((root->raw.len && root->raw.len == tail->raw.len &&
+             !memcmp(root->raw.p, tail->raw.p, tail->raw.len)) ||
+            (lite && root->raw.len && root->subject_raw.len == tail->subject_raw.len &&
+             !memcmp(root->subject_raw.p, tail->subject_raw.p, tail->subject_raw.len) &&
+             root->pk_raw.len == tail->pk_raw.len &&
+             !memcmp(root->pk_raw.p, tail->pk_raw.p, tail->pk_raw.len))) {
             previous->next = NULL;
             ESP_LOGI("wendy_pki", "omitted pinned TLS trust anchor (%u DER bytes)",
                      (unsigned)tail->raw.len);
@@ -2608,14 +2616,19 @@ static int http_request(const char *url, const char *type, const char *token, co
     snprintf(authority, sizeof authority, strchr(host, ':') ? "[%s]:%u" : "%s:%u", host, port);
     int answer = -1;
     char headers[1400];
+    /* Ask for the Lite CAs issued by the tenant Lite parent. A server without
+     * the selector serves the self-signed twins; both forms are accepted. */
+    static const char lite_anchor[] = "X-Wendy-Lite-Anchor: issued\r\n";
     int n = est ? snprintf(headers, sizeof headers,
-                           "GET %s HTTP/1.1\r\nHost: %s\r\nAccept: application/pkcs7-mime\r\nConnection: close\r\n\r\n",
-                           path, authority)
+                           "GET %s HTTP/1.1\r\nHost: %s\r\nAccept: application/pkcs7-mime\r\n%s"
+                           "Connection: close\r\n\r\n",
+                           path, authority, est->lite ? lite_anchor : "")
                 : snprintf(headers, sizeof headers,
                      "POST %s HTTP/1.1\r\nHost: %s\r\nContent-Type: %s\r\nContent-Length: "
-                     "%zu\r\nConnection: close\r\n%s%s%s\r\n",
+                     "%zu\r\nConnection: close\r\n%s%s%s%s\r\n",
                      path, authority, type, body_size, token ? "Authorization: Bearer " : "",
-                     token ? token : "", token ? "\r\n" : "");
+                     token ? token : "", token ? "\r\n" : "",
+                     lite_authority_header ? lite_anchor : "");
     /* Small chunks avoid a large realloc and its simultaneous old/new copies.
      * Flatten only after TLS has released certificate and record storage. */
     struct response buffered = {.capture_lite_authority = lite_authority_header != NULL};
@@ -2685,6 +2698,8 @@ static int http_request(const char *url, const char *type, const char *token, co
     if (lite_authority_header) {
         *lite_authority_header = r->lite_authority;
         r->lite_authority = NULL;
+        ESP_LOGI("wendy_pki", "Lite CA form: %s", lite_anchor_issued(r)
+                 ? "issued by the tenant Lite parent (acknowledged)" : "self-signed twin (no ack)");
     }
     answer = 0;
 done:

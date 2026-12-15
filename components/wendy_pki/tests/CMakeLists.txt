@@ -174,6 +174,7 @@ add_test(NAME pki_broker_certificate_dates COMMAND "${GO_EXECUTABLE}" run
 set_tests_properties(pki_broker_certificate_dates PROPERTIES TIMEOUT 60)
 # Linux router vectors made by the WendyOS manifest signer: ML-DSA-65 and P-256.
 add_executable(lite_authority_test lite_authority_test.c)
+target_include_directories(lite_authority_test PRIVATE ../src)
 target_link_libraries(lite_authority_test PRIVATE pki)
 add_test(NAME lite_authority_policy COMMAND "${GO_EXECUTABLE}" run
     "${CMAKE_CURRENT_LIST_DIR}/lite_authority_test_driver.go"
@@ -190,6 +191,9 @@ add_test(NAME legacy_operator_authentication COMMAND "${GO_EXECUTABLE}" run
 set_tests_properties(legacy_operator_authentication PROPERTIES TIMEOUT 240)
 add_test(NAME pki_tls_interoperability COMMAND "${GO_EXECUTABLE}" run "${CMAKE_CURRENT_LIST_DIR}/tls_test_driver.go" "$<TARGET_FILE:tls_test>")
 set_tests_properties(pki_tls_interoperability PROPERTIES TIMEOUT 90)
+# The same accept paths (relay, LAN, stream) with non-self-signed pinned anchors.
+add_test(NAME pki_tls_issued_lite_anchor COMMAND "${GO_EXECUTABLE}" run "${CMAKE_CURRENT_LIST_DIR}/tls_test_driver.go" "$<TARGET_FILE:tls_test>")
+set_tests_properties(pki_tls_issued_lite_anchor PROPERTIES TIMEOUT 90 ENVIRONMENT WENDY_TEST_LITE_ANCHOR=issued)
 add_test(NAME pki_tls_mldsa65 COMMAND "${GO_EXECUTABLE}" run "${CMAKE_CURRENT_LIST_DIR}/tls_test_driver.go" "$<TARGET_FILE:tls_test>" "mldsa65")
 set_tests_properties(pki_tls_mldsa65 PROPERTIES TIMEOUT 90)
 

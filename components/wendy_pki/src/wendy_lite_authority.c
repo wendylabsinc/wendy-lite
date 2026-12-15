@@ -43,13 +43,18 @@ int wendy_pki_lite_authority_from_header(const char *header, uint8_t **out, size
         !cert.MBEDTLS_PRIVATE(ca_istrue) ||
         cert.MBEDTLS_PRIVATE(max_pathlen) != 1 || /* RFC 5280 pathLen = 0. */
         !(cert.MBEDTLS_PRIVATE(key_usage) & MBEDTLS_X509_KU_KEY_CERT_SIGN) ||
-        cert.subject_raw.len != cert.issuer_raw.len ||
-        memcmp(cert.subject_raw.p, cert.issuer_raw.p, cert.subject_raw.len) ||
         cert.MBEDTLS_PRIVATE(sig_md) != MBEDTLS_MD_SHA256 ||
-        cert.MBEDTLS_PRIVATE(sig_pk) != MBEDTLS_PK_SIGALG_ECDSA ||
-        wendy_pki_sha256(cert.tbs.p, cert.tbs.len, hash) ||
-        mbedtls_pk_verify(&cert.pk, MBEDTLS_MD_SHA256, hash, sizeof hash,
-                         cert.MBEDTLS_PRIVATE(sig).p, cert.MBEDTLS_PRIVATE(sig).len))
+        cert.MBEDTLS_PRIVATE(sig_pk) != MBEDTLS_PK_SIGALG_ECDSA)
+        goto done;
+    /* Two forms over the same key and subject: the self-signed twin, which
+     * must carry its own valid signature, or the CA issued by the tenant's
+     * Lite parent. That parent never reaches the board, so the issued form,
+     * like the twin, is trusted only as a pin from this authenticated response. */
+    if (cert.subject_raw.len == cert.issuer_raw.len &&
+        !memcmp(cert.subject_raw.p, cert.issuer_raw.p, cert.subject_raw.len) &&
+        (wendy_pki_sha256(cert.tbs.p, cert.tbs.len, hash) ||
+         mbedtls_pk_verify(&cert.pk, MBEDTLS_MD_SHA256, hash, sizeof hash,
+                           cert.MBEDTLS_PRIVATE(sig).p, cert.MBEDTLS_PRIVATE(sig).len)))
         goto done;
     /* Trust bootstrap does not depend on the device's initial wall clock.
      * Normal TLS validation still checks this CA's lifetime when it is used. */

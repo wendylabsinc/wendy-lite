@@ -145,7 +145,19 @@ critical timestamp EKU, nonce, message imprint and persisted rollback floor.
 It receives configuration through USB, reboots, refreshes verified time, and
 obtains its certificate. The CLI waits up to two minutes for installation.
 Tier C enrollment must also return `X-Wendy-Lite-Operator-Authority`, containing
-standard base64 DER for the tenant's self-signed P-256 CA with `pathLen=0`.
+standard base64 DER for the tenant's Lite Operator CA: P-256, `pathLen=0`,
+signed with ECDSA-SHA256.
+
+Firmware sends `X-Wendy-Lite-Anchor: issued` on enrollment, renewal and the Lite
+EST `/cacerts` request. A server that supports it serves the Lite Device CA and
+Lite Operator CA issued by the tenant's P-256 Lite parent and returns the same
+header as an acknowledgement, which the firmware logs. An older server serves
+the self-signed twins. Both forms have the same key and subject, so firmware
+accepts either and pins whichever it receives; certificates issued under one form
+verify under the other, and a board that holds a twin keeps it until a renewal
+delivers the issued form. The Lite parent never reaches the board: the firmware
+checks the twin's self-signature, but trusts the issued form only as a pin from
+the authenticated enrollment response, exactly as it trusts the twin.
 Firmware validates and pins it separately in the identity partition as the sole
 Cloud relay operator anchor. Builds without ML-DSA peer verification also trust it on LAN and BLE as a second operator anchor,
 as described below. Only authenticated PKI enrollment and renewal
