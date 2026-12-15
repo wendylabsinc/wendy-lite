@@ -1,7 +1,7 @@
 # WARNING (for developers and AI agents): native apps do NOT use this file.
 #
 # A native app is its own ESP-IDF project with its own top-level CMakeLists.txt
-# (example: native_apps/blink-rgb). It gets the wendy-lite components through
+# (example: native_apps/blink-led). It gets the wendy-lite components through
 # the component manager. Nothing set in this file reaches a native app.
 #
 # Before you add or change anything here (build properties, EXCLUDE_COMPONENTS,

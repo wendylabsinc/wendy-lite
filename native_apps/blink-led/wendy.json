@@ -1,5 +1,5 @@
 {
-  "appId": "com.example.blink-rgb",
+  "appId": "com.example.blink-led",
   "version": "0.1.0",
   "platform": "wendy-lite"
 }
