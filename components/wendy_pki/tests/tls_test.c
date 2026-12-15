@@ -479,8 +479,10 @@ int main(int argc, char **argv) {
             wendy_net_memory_scope_leave(previous);
         key = NULL;
         assert(!owned.key && !owned.certificate && !owned.input_reservation);
+        /* A one-certificate presentation (trimmed Lite pin) needs no range reads. */
         if (!rc)
-            assert(source.reads >= source.count && source.ranges && !c->certificate.raw.len &&
+            assert(source.reads >= source.count && (source.ranges || getenv("WENDY_TLS_LITE_TRIM")) &&
+                   !c->certificate.raw.len &&
                    !c->roots.raw.len);
     } else if (stream_mode) {
         assert(!fcntl(fd, F_SETFL, O_NONBLOCK));

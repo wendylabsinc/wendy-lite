@@ -39,7 +39,12 @@ func main() {
 	const serverID = "00000000-0000-4000-8000-000000000004"
 	const clientID = "00000000-0000-4000-8000-000000000005"
 	role := os.Args[3]
-	leafServer := role == "leaf-server"
+	// leaf-server-issued / leaf-server-twin: the peer also sends a P-256 copy of
+	// its Lite Device CA (same key, subject and SKI) that does not chain to
+	// the receiver's roots: issued by an undelivered Lite parent, or the twin.
+	leafServer := strings.HasPrefix(role, "leaf-server")
+	// issued-pin-server: the native board pins the issued Lite Device CA.
+	issuedPin := role == "issued-pin-server"
 	classicalPair := role == "classical-pair"
 	rejectDowngrade := strings.HasPrefix(role, "reject-")
 	dir, e := os.MkdirTemp("", "lite-resumption-")
@@ -76,9 +81,33 @@ func main() {
 	}
 	server, keyDER := leaf(serverID, 2, parsedRoot, rootKey)
 	clientIssuer, clientIssuerKey := parsedRoot, rootKey
-	if leafServer || classicalPair {
-		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	liteKey, e := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	must(e)
+	// The P-256 Lite Device CA as pki-core serves it with X-Wendy-Lite-Anchor:
+	// issued by a Lite parent that boards never receive, or the twin.
+	p256LiteCA := func(issued bool) *x509.Certificate {
+		ca := &x509.Certificate{SerialNumber: big.NewInt(20), Subject: pkix.Name{CommonName: tenant + " Lite Device CA"},
+			IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+			MaxPathLenZero: true, NotBefore: root.NotBefore, NotAfter: root.NotAfter, SignatureAlgorithm: x509.ECDSAWithSHA256}
+		parent, signer := ca, crypto.Signer(liteKey)
+		if issued {
+			parentKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+			must(err)
+			parent = &x509.Certificate{Subject: pkix.Name{CommonName: tenant + " Lite Parent CA"}, SubjectKeyId: []byte{1, 2, 3, 4}}
+			signer = parentKey
+		}
+		der, err := x509.CreateCertificate(rand.Reader, ca, parent, liteKey.Public(), signer)
 		must(err)
+		parsed, err := x509.ParseCertificate(der)
+		must(err)
+		return parsed
+	}
+	if issuedPin {
+		issuedCA := p256LiteCA(true)
+		server, keyDER = leaf(serverID, 2, issuedCA, liteKey)
+		clientIssuer, clientIssuerKey, rootDER, parsedRoot = issuedCA, liteKey, issuedCA.Raw, issuedCA
+	}
+	if leafServer || classicalPair {
 		// Same signing key and CA name across an EST renewal. Changing only
 		// the CA presentation must still invalidate its cached ticket.
 		for i, name := range []string{"peer-issuer.der", "renewed-peer-issuer.der"} {
@@ -86,19 +115,22 @@ func main() {
 				Subject: pkix.Name{CommonName: tenant + " Lite Device CA"},
 				IsCA:    true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign, MaxPathLenZero: true,
 				NotBefore: root.NotBefore, NotAfter: root.NotAfter}
-			der, err := x509.CreateCertificate(rand.Reader, ca, parsedRoot, key.Public(), rootKey)
+			der, err := x509.CreateCertificate(rand.Reader, ca, parsedRoot, liteKey.Public(), rootKey)
 			must(err)
 			clientIssuer, err = x509.ParseCertificate(der)
 			must(err)
 			must(os.WriteFile(filepath.Join(dir, name), der, 0600))
 		}
-		clientIssuerKey = key
+		clientIssuerKey = liteKey
 	}
 	client, clientKey := leaf(clientID, 3, clientIssuer, clientIssuerKey)
-	if leafServer {
+	switch role {
+	case "leaf-server":
 		client.Certificate = client.Certificate[:1]
+	case "leaf-server-issued", "leaf-server-twin":
+		client.Certificate[1] = p256LiteCA(role == "leaf-server-issued").Raw
 	}
-	for name, data := range map[string][]byte{"key.der": keyDER, "cert.der": append(server.Certificate[0], rootDER...), "root.der": rootDER} {
+	for name, data := range map[string][]byte{"key.der": keyDER, "cert.der": append(append([]byte{}, server.Certificate[0]...), rootDER...), "root.der": rootDER} {
 		must(os.WriteFile(filepath.Join(dir, name), data, 0600))
 	}
 	pool := x509.NewCertPool()
@@ -150,6 +182,7 @@ func main() {
 		filepath.Join(dir, "root.der"), strconv.Itoa(listener.Addr().(*net.TCPAddr).Port),
 		tenant, serverID, clientID, os.Args[3]}
 	if leafServer {
+		args[7] = "leaf-server"
 		args = append(args, filepath.Join(dir, "peer-issuer.der"), filepath.Join(dir, "renewed-peer-issuer.der"))
 	}
 	cmd := exec.Command(os.Args[1], args...)
@@ -164,6 +197,10 @@ func main() {
 		alias = "wendy-local-mesh-ble/2\x00WCL\x01\x01" + string(fingerprint[:16])
 	}
 	config.NextProtos = []string{alias, "wendy-local-mesh-ble/2"}
+	if issuedPin {
+		// No known-issuer alias: the board alone decides to omit its pin.
+		config.NextProtos = config.NextProtos[1:]
+	}
 	rounds := 6
 	if rejectDowngrade {
 		rounds = 3
@@ -237,6 +274,10 @@ func main() {
 		}
 		if leafServer && conn.ConnectionState().NegotiatedProtocol != alias {
 			panic(fmt.Sprintf("round %d did not select the leaf-only ALPN", round))
+		}
+		// The board omits its pinned Lite Device CA: peers pin it too.
+		if issuedPin && len(conn.ConnectionState().PeerCertificates) != 1 {
+			panic(fmt.Sprintf("round %d: board presented %d certificates, want only its leaf", round, len(conn.ConnectionState().PeerCertificates)))
 		}
 		if conn.ConnectionState().DidResume != (round%2 == 1) {
 			panic(fmt.Sprintf("round %d resumed=%t", round, conn.ConnectionState().DidResume))

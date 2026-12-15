@@ -30,7 +30,7 @@
      /* In case we tried to reuse a session but it failed */
      if (ssl->session_negotiate->peer_cert != NULL) {
          mbedtls_x509_crt_free(ssl->session_negotiate->peer_cert);
-@@ -787,20 +791,50 @@
+@@ -787,20 +791,54 @@
  #endif /* MBEDTLS_SSL_CLI_C */
      }
  
@@ -55,18 +55,22 @@
 +        if (added > 16) return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
 +        for (size_t i=0;i<added;i++) {
 +            int duplicate=0;
-+            /* An older classical peer can send a self-issued twin. Try the
-+             * equivalent parent-signed candidate first, since path building
-+             * otherwise stops after choosing the unusable wire parent. */
++            /* An older classical peer can send a self-issued twin; a newer
++             * one the same CA issued by a Lite parent this receiver lacks
++             * (same subject, SKI and key). Try the equivalent parent-signed
++             * candidate first, since path building otherwise stops after
++             * choosing the unusable wire parent. */
 +            if (wire && !wire->next &&
-+                wire->issuer_raw.len == wire->subject_raw.len &&
-+                memcmp(wire->issuer_raw.p, wire->subject_raw.p, wire->subject_raw.len) == 0 &&
 +                wire->subject_raw.len == local[i]->subject_raw.len &&
 +                memcmp(wire->subject_raw.p, local[i]->subject_raw.p, wire->subject_raw.len) == 0 &&
 +                wire->subject_key_id.len &&
 +                wire->subject_key_id.len == local[i]->subject_key_id.len &&
 +                memcmp(wire->subject_key_id.p, local[i]->subject_key_id.p,
-+                       wire->subject_key_id.len) == 0) {
++                       wire->subject_key_id.len) == 0 &&
++                ((wire->issuer_raw.len == wire->subject_raw.len &&
++                  memcmp(wire->issuer_raw.p, wire->subject_raw.p, wire->subject_raw.len) == 0) ||
++                 (wire->pk_raw.len == local[i]->pk_raw.len &&
++                  memcmp(wire->pk_raw.p, local[i]->pk_raw.p, wire->pk_raw.len) == 0))) {
 +                prefer_local=1;
 +            }
 +            for (size_t j=0;j<count;j++)
@@ -90,7 +94,7 @@
      }
      int ret=mbedtls_ssl_verify_certificate(ssl, authmode,
                                           ssl->session_negotiate->peer_cert,
-@@ -809,7 +843,7 @@
+@@ -809,7 +847,7 @@
      if (tail && count) {
 -        tail->next=NULL;
 +        tail->next=prefer_local ? wire : NULL;
