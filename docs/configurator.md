@@ -282,7 +282,17 @@ JSON is YAML, so the text is a valid values file. The Wendy CLI writes the same
 text. The device reports it, with `CONFIG_WENDY_VERSION` and the ESP-IDF
 version, in the reply to the WendyCom command `get_build_info`.
 
-`configure.py` adds `CONFIG_WENDY_VERSION` after `CONFIG_WENDY_BUILD_PROFILE`.
+The second line is `CONFIG_WENDY_BOARD`: the value of the `board` attribute
+after the solve, for example `seeed_xiao` or `custom`. It is empty when the
+board is undefined (for example `chip` and `flash_size` without `board`). The
+Wendy CLI writes the same line. The device reports it in the `board` field of
+the reply to the WendyCom command `get_device_info`.
+
+```text
+CONFIG_WENDY_BOARD="m5_stamp_s3"
+```
+
+`configure.py` adds `CONFIG_WENDY_VERSION` after `CONFIG_WENDY_BOARD`.
 It is the version of the wendy-lite source, from git (see
 [Wendy version](#wendy-version)). `solve.py` does not write it.
 
@@ -552,8 +562,8 @@ Each combination is written as `NAME=VALUE` arguments, which `solve.py` and
 
 The OK combinations that give the same firmware make one **variant**. The same
 firmware is the same chip, `idf_version`, `idf_preview` and the same `sdkconfig`
-lines, in the same order. `CONFIG_WENDY_BUILD_PROFILE` and
-`CONFIG_WENDY_VERSION` are not part of the comparison. The same `sdkconfig`
+lines, in the same order. `CONFIG_WENDY_BUILD_PROFILE`, `CONFIG_WENDY_BOARD`
+and `CONFIG_WENDY_VERSION` are not part of the comparison. The same `sdkconfig`
 lines, chip and ESP-IDF version give the same `sdkconfig` after
 `idf.py set-target`.
 
@@ -634,8 +644,9 @@ runs on each pull request, on each push to `main`, and manually:
 
 A native app replaces the firmware on the device. Thus it is built with the
 configuration of the firmware: the same `sdkconfig` lines, the same
-`CONFIG_WENDY_BUILD_PROFILE` and the same `CONFIG_WENDY_VERSION`. After the
-app starts, the device reports them again in the reply to `get_build_info`.
+`CONFIG_WENDY_BUILD_PROFILE`, `CONFIG_WENDY_BOARD` and `CONFIG_WENDY_VERSION`.
+After the app starts, the device reports them again in the replies to
+`get_build_info` and `get_device_info`.
 
 `wendy run` does these steps for a native app (WendyOS
 `go/internal/cli/providers/microwendy.go`):
@@ -644,7 +655,8 @@ app starts, the device reports them again in the reply to `get_build_info`.
    (`get_build_info`).
 2. It writes `sdkconfig.defaults.wendy` in the app project: the solution of
    the build profile with the `master_config.yaml` of that version, with
-   `CONFIG_WENDY_BUILD_PROFILE` and `CONFIG_WENDY_VERSION`, but without the
+   `CONFIG_WENDY_BUILD_PROFILE`, `CONFIG_WENDY_BOARD` and
+   `CONFIG_WENDY_VERSION`, but without the
    `CONFIG_PARTITION_TABLE_*` lines. These lines name a partition CSV file of
    the wendy-lite repository, which the app project does not have.
 3. It makes sure that the project `CMakeLists.txt` has this line before

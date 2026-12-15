@@ -77,6 +77,17 @@ menu "Wendy Core"
             The WendyCom command get_build_info reports it. Empty when the
             build was not configured with configure.py.
 
+    config WENDY_BOARD
+        string "Board (configurator board attribute)"
+        default ""
+        help
+            The value of the board attribute after tools/configure.py
+            solved the configuration, for example "seeed_xiao" or "custom".
+            configure.py writes this option to sdkconfig.defaults.wendy.
+            The WendyCom command get_device_info reports it in the board
+            field. Empty when the build was not configured with
+            configure.py, or when no board was given.
+
     config WENDY_VERSION
         string "Wendy version (from git)"
         default ""
