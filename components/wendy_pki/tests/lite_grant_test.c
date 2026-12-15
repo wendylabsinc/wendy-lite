@@ -59,7 +59,10 @@ int main(int argc, char **argv)
     CHECK(wendy_lite_peer_expiry(certificate, cert_n + 1, &certificate_expiry) != 0 && certificate_expiry == 123);
     CHECK(verify(record, size, &trust, device, operator_id, spki, 1700000000) == 0);
     CHECK(verify(record, size, &trust, device, operator_id, spki, 1700000059) == 0);
-    CHECK(verify(record, size, &trust, device, operator_id, spki, 1699999999) != 0);
+    /* A device clock behind the issuer's is tolerated up to the skew; expiry is not. */
+    CHECK(verify(record, size, &trust, device, operator_id, spki, 1699999999) == 0);
+    CHECK(verify(record, size, &trust, device, operator_id, spki, 1700000000 - WENDY_LITE_GRANT_CLOCK_SKEW) == 0);
+    CHECK(verify(record, size, &trust, device, operator_id, spki, 1700000000 - WENDY_LITE_GRANT_CLOCK_SKEW - 1) != 0);
     CHECK(verify(record, size, &trust, device, operator_id, spki, 1700000060) != 0);
     /* Valid certificate and matching operator identity cannot substitute another key. */
     cert_n = load(argv[1], "operator-wrong-key.der", certificate, sizeof certificate);

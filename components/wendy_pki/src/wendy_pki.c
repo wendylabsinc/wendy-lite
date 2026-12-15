@@ -1383,7 +1383,8 @@ static int64_t maintenance_wait_us(void)
     return PEER_CA_REFRESH_US;
 }
 
-/* The relay grant check has no clock tolerance, so a long control connection
+/* The relay grant check tolerates a clock up to 60 seconds slow when checking
+ * issuance time and applies no tolerance at expiry. A long control connection
  * still needs a correct clock. The cloud task calls this between heartbeats. A
  * recent signed timestamp can be reused for a due CA refresh. Skip while another
  * identity user is active to limit parallel sockets. */

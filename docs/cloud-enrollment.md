@@ -179,7 +179,8 @@ from this date, and a broker that an attacker controls would never close the
 connection itself. In normal operation the broker replaces its certificate and
 restarts first, so this stop does not occur. While the connection is open, Lite
 refreshes signed time once per hour, between heartbeats, because the relay grant
-check has no clock tolerance. A failed refresh has no effect on the connection.
+check tolerates a clock up to 60 seconds slow and none on expiry. A failed
+refresh has no effect on the connection.
 
 An existing identity without a Lite operator anchor also renews on the next
 connection, regardless of its remaining lifetime. A valid authority header in that response
