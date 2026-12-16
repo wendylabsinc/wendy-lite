@@ -5,6 +5,18 @@ idf_component_register(
     PRIV_REQUIRES esp_hal_wdt wendy_pki wendy_net_peer wendy_sensor_link wendy_display esp_driver_tsens
 )
 
+if(CONFIG_IDF_TARGET_ESP32P4)
+    target_sources(${COMPONENT_LIB} PRIVATE "src/wendy_p4_spm_reservation.c")
+    # Pull the reservation object out of the component archive before KEEP
+    # retains its entry in the ESP-IDF heap reservation table.
+    # Match the word boundary that ESP-IDF uses when rounding the end of
+    # its static SPM reservation up.
+    target_link_options(${COMPONENT_LIB} INTERFACE
+        "LINKER:-u,wendy_p4_spm_reservation"
+        "LINKER:--defsym,wendy_p4_spm_heap_start=(_spm_data_end+3)&~3"
+    )
+endif()
+
 # Integration test fixture: SoC temperature as a SensorLink channel.
 if(CONFIG_WENDY_NET_TEST_SENSOR_SERVICE)
     target_sources(${COMPONENT_LIB} PRIVATE "src/wendy_core_sensor_probe.c")
