@@ -114,6 +114,14 @@ jobs:
             set-target "$TARGET"
           idf.py "${idf_args[@]}" build
 
+      # TEMPORARY: remove this step together with the P4 SPM reservation, a
+      # workaround for an ESP-IDF 6.0.3 bug (components/wendy_core/CMakeLists.txt).
+      - name: Verify SPM heap reservation
+        shell: bash
+        run: |
+          . "$IDF_PATH/export.sh"
+          python tools/check_spm_reservation.py build
+
       # The Wendy CLI reads cloud_enrollment from catalog.json to warn before
       # flashing an image that cannot enroll, so it must match the real build.
       - name: Verify catalog cloud_enrollment

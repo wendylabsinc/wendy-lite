@@ -155,3 +155,6 @@ jobs:
             idf_args+=(--preview)
           fi
           idf.py "${idf_args[@]}" gen_project_binary
+          # TEMPORARY: remove this check together with the P4 SPM reservation, a
+          # workaround for an ESP-IDF 6.0.3 bug (components/wendy_core/CMakeLists.txt).
+          python "$GITHUB_WORKSPACE/tools/check_spm_reservation.py" build
