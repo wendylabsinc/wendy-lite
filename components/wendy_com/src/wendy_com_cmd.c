@@ -278,9 +278,10 @@ WendyComResult wcom_cmd_get_device_info(WendyComDeviceInfo *out)
 {
     ESP_LOGI(TAG, "GET_DEVICE_INFO");
     const char *os = "???", *os_version = "???", *cpu_architecture = "???", *target = "???";
+    const char *board = ""; /* an empty board means "board not known" */
     bool wasm_app_support = false, native_app_support = false;
     if (_app_delegate && _app_delegate->on_get_device_info)
-        _app_delegate->on_get_device_info(&os, &os_version, &cpu_architecture, &target,
+        _app_delegate->on_get_device_info(&os, &os_version, &cpu_architecture, &target, &board,
                                           &wasm_app_support, &native_app_support);
     out->os.funcs.encode               = _encode_string;
     out->os.arg                        = (void *)os;
@@ -290,8 +291,8 @@ WendyComResult wcom_cmd_get_device_info(WendyComDeviceInfo *out)
     out->cpu_architecture.arg          = (void *)cpu_architecture;
     out->target.funcs.encode           = _encode_string;
     out->target.arg                    = (void *)target;
-    /* out->board is left unset: nothing determines the board yet, and an
-       omitted field means "board not known" */
+    out->board.funcs.encode            = _encode_string;
+    out->board.arg                     = (void *)board;
     out->wasm_app_support              = wasm_app_support;
     out->native_app_support            = native_app_support;
     return WendyComResult_WENDY_COM_RESULT_OK;
@@ -367,6 +368,7 @@ void wcom_cmd_set_hosted_companion_delegate(const struct wcom_hosted_companion_d
 void wcom_cmd_set_app_delegate(const struct wcom_app_delegate *delegate)
 {
     _app_delegate = delegate;
+    wcom_stdio_pump_set_attach_handler(delegate ? delegate->on_console_attach : NULL);
 }
 
 // The delegate speaks wcom_sensor_link_result; the protocol speaks
@@ -411,6 +413,7 @@ WendyComResult wcom_cmd_sensor_link_get_manifest(wendy_lite_sensorlink_SensorMan
             dst->format.video.width  = src->format.video.width;
             dst->format.video.height = src->format.video.height;
             dst->format.video.fps    = src->format.video.fps;
+            dst->format.video.nominal_horizontal_fov_deg = src->format.video.nominal_horizontal_fov_deg;
             break;
         case WCOM_SENSOR_FORMAT_AUDIO:
             dst->which_format = wendy_lite_sensorlink_SensorDescriptor_audio_tag;

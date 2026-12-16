@@ -884,16 +884,19 @@ static void com_get_device_identity(const char **id, const char **name, const ch
 
 /* get_device_info and get_build_info report the same version:
    CONFIG_WENDY_VERSION, which tools/configure.py writes from git (X.Y.Z or
-   the full commit hash). It is empty when the build was not configured with
-   configure.py. */
+   the full commit hash). The board is CONFIG_WENDY_BOARD, the board attribute
+   of tools/configure.py (for example "seeed_xiao"). Both are empty when the
+   build was not configured with configure.py. */
 static void com_get_device_info(const char **os, const char **os_version,
                                 const char **cpu_architecture, const char **target,
-                                bool *wasm_app_support, bool *native_app_support)
+                                const char **board, bool *wasm_app_support,
+                                bool *native_app_support)
 {
     *os = "wendy-lite";
     *os_version = CONFIG_WENDY_VERSION;
     *cpu_architecture = CONFIG_IDF_TARGET_ARCH;
     *target = CONFIG_IDF_TARGET;
+    *board = CONFIG_WENDY_BOARD;
 #if CONFIG_WENDY_WASM
     /* WASM support also needs the slot-0 app partition in the partition table */
     *wasm_app_support = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, 0x80,
@@ -1081,6 +1084,9 @@ esp_err_t wendy_core_init(void)
         .on_get_device_identity = com_get_device_identity,
         .on_get_device_info     = com_get_device_info,
         .on_get_build_info      = com_get_build_info,
+#if WENDY_CORE_SENSOR_LINK
+        .on_console_attach     = wendy_sensor_link_log_startup,
+#endif
     };
     wcom_set_app_delegate(&app_delegate);
 #if WENDY_HOSTED_COMPANION_UPDATE

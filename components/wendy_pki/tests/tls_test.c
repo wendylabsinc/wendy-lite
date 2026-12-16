@@ -331,6 +331,15 @@ int main(int argc, char **argv) {
     unsigned char *key = load(argv[1], &kn), *cert = load(argv[2], &cn), *root = load(argv[3], &rn);
     import_fixture(&cert, &cn);
     import_fixture(&root, &rn);
+    if (argc == 7 && !strncmp(argv[4], "http-est-", 9)) {
+        /* The driver checks the request headers and answers 404. */
+        struct pki_est_stream stream = {0};
+        assert(pki_http_get_est(argv[5], !strcmp(argv[4], "http-est-lite"),
+                                (struct wendy_conf_span){root, rn}, &stream));
+        pki_est_free(&stream);
+        free(key); free(cert); free(root);
+        return 0;
+    }
     if (argc == 7) {
         assert(!strncmp(argv[4], "http-", 5));
         bool renew = !strcmp(argv[4], "http-renew");
@@ -375,6 +384,14 @@ int main(int argc, char **argv) {
         free(key); free(cert); free(root);
         return 0;
     }
+    /* Optional pinned Lite Operator Authority, imported to DER like NVS. */
+    size_t pin_size = 0;
+    unsigned char *pin = NULL;
+    if (getenv("WENDY_TLS_LITE_AUTHORITY")) {
+        pin = load(getenv("WENDY_TLS_LITE_AUTHORITY"), &pin_size);
+        import_fixture(&pin, &pin_size);
+    }
+    const struct wendy_conf_span lite_pin = {pin, pin_size};
     int listener = socket(AF_INET, SOCK_STREAM, 0); assert(listener >= 0);
     struct sockaddr_in address = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
     assert(!bind(listener, (struct sockaddr *)&address, sizeof address));
@@ -395,7 +412,23 @@ int main(int argc, char **argv) {
     };
     int rc;
     struct fixture_der source = {0};
-    if (stream_mode && getenv("WENDY_TLS_OWNED_STREAM")) {
+    if (lan && !strncmp(mode, "clock-", 6)) {
+        /* Set the trusted LAN clock on either side of the host wall clock.
+         * The peer certificates in both negative cases are valid at wall time. */
+        time_t offset = !strcmp(mode, "clock-future") ? -600 : 600;
+        struct wendy_pki_certificate_time clock = {
+            .seconds = time(NULL) + offset, .monotonic_us = esp_timer_get_time()};
+        struct pki_tls_owned_identity owned = {
+            .key = key, .key_size = kn, .certificate = (char *)cert, .certificate_size = cn,
+            .verify_at = clock.seconds, .lan_certificate_clock = &clock,
+        };
+        mode = !strcmp(mode, "clock-valid") ? "valid-device" : "reject";
+        rc = pki_tls_accept_owned(&fd, &owned, (struct wendy_conf_span){root, rn},
+                                  "2558fd76-afc7-466e-9613-6b715296a526",
+                                  "00000000-0000-4000-8000-000000000004", &c,
+                                  esp_timer_get_time() + 3000000);
+        key = cert = NULL;
+    } else if (stream_mode && getenv("WENDY_TLS_OWNED_STREAM")) {
         assert(!fcntl(fd, F_SETFL, O_NONBLOCK));
         size_t offset = 0;
         const uint8_t *part;
@@ -425,7 +458,9 @@ int main(int argc, char **argv) {
                                                .read_der = fixture_read,
                                                .read_der_range = fixture_range,
                                                .der_context = &source,
-                                               .verify_at = time(NULL)};
+                                               .verify_at = time(NULL),
+                                               .lite_authority = pin,
+                                               .lite_authority_size = pin_size};
         wendy_net_memory_scope_t previous = {0};
         if (getenv("WENDY_TLS_SCOPED_OWNER")) {
             assert(wendy_net_memory_open(&owned_memory, 2 * 1024 * 1024, false));
@@ -444,23 +479,29 @@ int main(int argc, char **argv) {
             wendy_net_memory_scope_leave(previous);
         key = NULL;
         assert(!owned.key && !owned.certificate && !owned.input_reservation);
+        /* A one-certificate presentation (trimmed Lite pin) needs no range reads. */
         if (!rc)
-            assert(source.reads >= source.count && source.ranges && !c->certificate.raw.len &&
+            assert(source.reads >= source.count && (source.ranges || getenv("WENDY_TLS_LITE_TRIM")) &&
+                   !c->certificate.raw.len &&
                    !c->roots.raw.len);
     } else if (stream_mode) {
         assert(!fcntl(fd, F_SETFL, O_NONBLOCK));
         rc = pki_tls_accept_stream(&stream, key, kn, (struct wendy_conf_span){cert, cn},
-                                   (struct wendy_conf_span){root, rn},
+                                   (struct wendy_conf_span){root, rn}, lite_pin,
                                    "2558fd76-afc7-466e-9613-6b715296a526", &c,
                                    esp_timer_get_time() + 3000000);
+    } else if (lite) {
+        assert(!pin); /* The relay passes its authority as the only root. */
+        rc = pki_tls_accept_lite(fd, key, kn, (struct wendy_conf_span){cert, cn},
+                                 (struct wendy_conf_span){root, rn},
+                                 "2558fd76-afc7-466e-9613-6b715296a526", &c,
+                                 esp_timer_get_time() + 3000000);
     } else {
-        rc = (lite  ? pki_tls_accept_lite
-              : lan ? pki_tls_accept_lan
-                    : pki_tls_accept)(
+        rc = (lan ? pki_tls_accept_lan : pki_tls_accept)(
             fd, key, kn, (struct wendy_conf_span){cert, cn}, (struct wendy_conf_span){root, rn},
-            "2558fd76-afc7-466e-9613-6b715296a526", &c, esp_timer_get_time() + 3000000);
+            lite_pin, "2558fd76-afc7-466e-9613-6b715296a526", &c, esp_timer_get_time() + 3000000);
     }
-    free(key); free(cert); free(root);
+    free(key); free(cert); free(root); free(pin);
     if (!strcmp(mode, "reject") || !strcmp(mode, "timeout")) {
         if (c) wendy_pki_close(c);
         if (stream_mode) {

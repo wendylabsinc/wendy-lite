@@ -21,10 +21,13 @@ Its critical keyUsage must be `digitalSignature` only, and its EKU must be exact
 `clientAuth` plus `id-kp-wendyLiteOperator` (`1.3.6.1.4.1.65441.1.9`). Device,
 service and unmarked operator certificates are refused. The CLI sends only that
 Lite leaf; its primary operator chain does not establish relay operator trust.
+Classical-only firmware also accepts that leaf on LAN and BLE without a grant; see
+[enrollment](cloud-enrollment.md).
 
 The pin comes only from `X-Wendy-Lite-Operator-Authority` on an authenticated PKI
-enrollment or renewal response: standard base64 DER for a self-signed P-256 CA
-with `pathLen=0`. Initial enrollment requires it. A valid renewal header replaces
+enrollment or renewal response: standard base64 DER for a P-256 CA with
+`pathLen=0`, signed with ECDSA-SHA256, in either of the two forms described in
+[enrollment](cloud-enrollment.md). Initial enrollment requires it. A valid renewal header replaces
 the pin after device identity verification; omission keeps the existing pin, and
 malformed data cannot replace it. Existing identities without a pin renew on the
 next control connection and refuse relay access until one is installed. This pin
@@ -49,16 +52,16 @@ its cloud asset id. WLG2 records (with a 16-byte asset UUID) and earlier
 `213 + key_id_length` records are rejected.
 
 The signed expiry is a presentation deadline: firmware requires
-`issued_at <= now < present_by` and `0 < present_by - issued_at <= 60` seconds.
+`issued_at - 60 <= now < present_by` and `0 < present_by - issued_at <= 60` seconds.
 Once admitted, the session deadline is `issued_at + 1800` seconds, capped by
-both authenticated certificate expiries. The presentation deadline does not
-terminate an established session. The upgrade hash and session bind admission
+both authenticated certificate expiries and 1800 seconds after admission. The
+presentation deadline does not terminate an established session. The upgrade hash and session bind admission
 to the single-use outer connection.
 
 The control connection stays open while its heartbeat works. Firmware stops it
 voluntarily only for certificate renewal or when the broker's certificate chain
 ends (see [enrollment](cloud-enrollment.md)). While it is open, firmware refreshes signed time once per hour, because the grant
-check above has no clock tolerance.
+check above tolerates a clock up to 60 seconds slow and none on expiry.
 
 The cloud task opens a replacement control connection after handing off the
 operator stream. PostgreSQL-backed broker caps permit one active session per

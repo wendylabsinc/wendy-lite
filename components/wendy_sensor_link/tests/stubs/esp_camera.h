@@ -17,7 +17,9 @@ typedef struct {
     framesize_t frame_size;
 } camera_config_t;
 
+enum { OV2640_PID = 0x26, OV3660_PID = 0x3660, OV5640_PID = 0x5640 };
 typedef struct sensor {
+    struct { uint16_t PID; } id;
     struct { framesize_t framesize; } status;
     int (*set_hmirror)(struct sensor *, int);
 } sensor_t;

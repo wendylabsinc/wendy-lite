@@ -32,7 +32,7 @@ jobs:
         shell: python
         env:
           # The folders of native_apps/ to compile, separated by spaces.
-          APPS: blink-rgb
+          APPS: blink-led
         run: |
           import json
           import os

@@ -1,7 +1,7 @@
 # WARNING (for developers and AI agents): native apps do NOT use this file.
 #
 # A native app is its own ESP-IDF project with its own top-level CMakeLists.txt
-# (example: native_apps/blink-rgb). It gets the wendy-lite components through
+# (example: native_apps/blink-led). It gets the wendy-lite components through
 # the component manager. Nothing set in this file reaches a native app.
 #
 # Before you add or change anything here (build properties, EXCLUDE_COMPONENTS,
@@ -28,6 +28,11 @@ if(IDF_TARGET STREQUAL "esp32c61" OR IDF_TARGET STREQUAL "esp32s31")
     )
 endif()
 
+# Keep paths passed to the pinned esp-pqc override safe for CMake to re-parse.
+if(CMAKE_HOST_WIN32 AND DEFINED ENV{IDF_PATH})
+    string(REPLACE "\\" "/" _wendy_idf_path "$ENV{IDF_PATH}")
+    set(ENV{IDF_PATH} "${_wendy_idf_path}")
+endif()
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 # Follow the enabled main-component dependencies. Optional WASM adapters must
 # not pull their runtime into native firmware builds.

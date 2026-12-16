@@ -102,11 +102,15 @@ int main(int argc, char **argv)
 {
     assert(argc == 9 || argc == 11);
     bool leaf_server = !strcmp(argv[8], "leaf-server");
+    /* The board's own chain is leaf + issued Lite Device CA and its trust pins
+     * that CA: a classical identity that presents only its leaf (driver). */
+    bool issued_pin = !strcmp(argv[8], "issued-pin-server");
     assert(leaf_server == (argc == 11));
     bool pair_classical = !strncmp(argv[8], "classical-", 10);
     bool reject_downgrade = !strncmp(argv[8], "reject-", 7);
     bool server = leaf_server || !strcmp(argv[8], "server") || !strcmp(argv[8], "pair-server") ||
-                  !strcmp(argv[8], "classical-server") || !strcmp(argv[8], "reject-server");
+                  !strcmp(argv[8], "classical-server") || !strcmp(argv[8], "reject-server") ||
+                  issued_pin;
     signal(SIGPIPE, SIG_IGN);
     assert(!mbedtls_platform_set_calloc_free(wendy_net_memory_scoped_calloc,
                                            wendy_net_memory_scoped_free));
@@ -188,7 +192,7 @@ int main(int argc, char **argv)
             continue;
         }
         assert(!result);
-        assert(c->local_classical_lite == (pair_classical && !server));
+        assert(c->local_classical_lite == ((pair_classical && !server) || issued_pin));
         assert(c->peer_classical_lite == (leaf_server || (pair_classical && server)));
         assert(!strcmp(c->mesh_peer, argv[7]));
         if (!application) {

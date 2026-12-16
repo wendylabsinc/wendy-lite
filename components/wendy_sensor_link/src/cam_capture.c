@@ -71,6 +71,19 @@ static camera_fb_t *s_inflight[CAM_CAPTURE_MAX_INFLIGHT];
 static SemaphoreHandle_t s_mutex;
 static framesize_t s_primary_size = FRAMESIZE_INVALID;
 static framesize_t s_active_size = FRAMESIZE_INVALID;
+static uint16_t s_sensor_pid;
+
+// Seeed specifies the OV3660 angle horizontally. The OV2640 and fixed-focus
+// OV5640 estimates convert the published diagonal angles to horizontal at 4:3.
+float cam_capture_nominal_horizontal_fov_deg(void)
+{
+    switch (s_sensor_pid) {
+    case OV3660_PID: return 85.0f;
+    case OV2640_PID: return 57.33f;
+    case OV5640_PID: return 56.70f;
+    default: return 0;
+    }
+}
 
 static esp_err_t configure_camera(framesize_t requested)
 {
@@ -124,6 +137,7 @@ esp_err_t cam_capture_init(void)
         return err;
     }
 
+    s_sensor_pid = esp_camera_sensor_get()->id.PID;
     s_primary_size = s_active_size;
     return ESP_OK;
 }
@@ -172,6 +186,7 @@ void cam_capture_deinit(void)
     }
     s_active_size = FRAMESIZE_INVALID;
     s_primary_size = FRAMESIZE_INVALID;
+    s_sensor_pid = 0;
     if (s_mutex) {
         vSemaphoreDelete(s_mutex);
         s_mutex = NULL;

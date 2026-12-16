@@ -145,13 +145,30 @@ critical timestamp EKU, nonce, message imprint and persisted rollback floor.
 It receives configuration through USB, reboots, refreshes verified time, and
 obtains its certificate. The CLI waits up to two minutes for installation.
 Tier C enrollment must also return `X-Wendy-Lite-Operator-Authority`, containing
-standard base64 DER for the tenant's self-signed P-256 CA with `pathLen=0`.
+standard base64 DER for the tenant's Lite Operator CA: P-256, `pathLen=0`,
+signed with ECDSA-SHA256.
 Firmware validates and pins it separately in the identity partition as the sole
-Cloud relay operator anchor. Only authenticated PKI enrollment and renewal
+Cloud relay operator anchor. Builds without ML-DSA peer verification also trust it on LAN and BLE as a second operator anchor,
+as described below. Only authenticated PKI enrollment and renewal
 responses can install it; USB configuration, BLE, the CLI and device CA bundles cannot.
 The firmware retains the pending certificate and authority header separately from
 its usable identity so verification can retry without spending the one-use token
 again. Missing or malformed initial authority data cannot activate an identity.
+
+Firmware sends `X-Wendy-Lite-Anchor: issued` on enrollment and renewal. A server
+that supports it answers with the Lite CAs issued by the tenant's P-256 Lite
+parent and returns the same header as an acknowledgement, which the firmware
+logs: the issued Lite Operator CA in `X-Wendy-Lite-Operator-Authority`, and the
+issued Lite Device CA as the second certificate of the returned chain, after the
+leaf. An older server answers with the self-signed twins. The header also goes on
+the Lite EST `/cacerts` request, but firmware only requests `full_chain=true`,
+which the server answers with the unchanged ML-DSA chain. Both forms have the
+same key and subject, so firmware accepts either and pins whichever it receives;
+certificates issued under one form verify under the other, and a board that
+holds a twin keeps it until a renewal delivers the issued form. The Lite parent
+never reaches the board: the firmware checks the twin's self-signature, but
+trusts the issued form only as a pin from the authenticated enrollment response,
+exactly as it trusts the twin.
 
 An installed certificate is distinct from broker presence. The broker establishes
 presence after mTLS authentication, asset lookup, revocation checks, and the
@@ -178,7 +195,8 @@ from this date, and a broker that an attacker controls would never close the
 connection itself. In normal operation the broker replaces its certificate and
 restarts first, so this stop does not occur. While the connection is open, Lite
 refreshes signed time once per hour, between heartbeats, because the relay grant
-check has no clock tolerance. A failed refresh has no effect on the connection.
+check tolerates a clock up to 60 seconds slow and none on expiry. A failed
+refresh has no effect on the connection.
 
 An existing identity without a Lite operator anchor also renews on the next
 connection, regardless of its remaining lifetime. A valid authority header in that response
@@ -217,6 +235,13 @@ Unenrolled devices accept anonymous TLS connections over LAN
 and Bluetooth by default. `CONFIG_WENDY_BLE_REQUIRE_MTLS=y` disables anonymous
 Bluetooth access. Enrollment and other configuration changes still require USB/UART.
 
+On Wendy Net-enabled builds, direct LAN authentication needs a verified signed
+timestamp during the current boot. Once verified, the timestamp advances with
+uptime and can be reused by new LAN sessions while the configuration is
+current. The device still checks certificate validity dates on each
+connection. After a cold boot, a board using direct LAN needs access to its
+configured timestamp authority to establish that clock.
+
 BLE and Cloud relay access remain operator-only. Client certificates must have
 exactly one `spiffe://wendy.sh/tenant/<tenant UUID>/operator/<subject>` URI.
 The tenant must match the device certificate's sole `/device/` URI. Service,
@@ -244,6 +269,18 @@ This is only a selection hint: TLS still verifies the certificate chain and the
 CLI checks the device principal. LAN clients supply a certificate chain compatible
 with the device's configured roots and TLS backend, including intermediates.
 BLE clients also authenticate with a certificate from the enrolled tenant.
+
+For direct LAN and BLE management, firmware capable of verifying ML-DSA requires the primary operator credential. Classical-only firmware also trusts the pinned Lite Operator Authority.
+The anchor at the end of the client chain selects the rules:
+
+- A chain that ends at the Lite authority must be a marked P-256 Lite operator
+  leaf with the same profile as on the Cloud relay. It gets the operator role.
+  LAN and BLE do not need a session grant.
+- A chain that ends at a device root uses the primary rules, which refuse
+  Lite-marked leaves.
+
+A device without the pin accepts primary operator chains only. With the pin, a
+build without ML-DSA-65 verification can accept an operator over LAN and BLE.
 
 For Cloud relay, the CLI obtains a separate marked P-256 Lite operator leaf through
 the selected operator login. Its issuer is the separately pinned Lite Operator

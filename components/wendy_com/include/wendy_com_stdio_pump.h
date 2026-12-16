@@ -13,6 +13,10 @@ extern "C" {
 // client, as console_data events. All functions must be called from the com
 // task.
 
+/// Set the optional new-attachment callback before starting the com task or
+/// from that task. It runs with non-blocking capture before the first drain.
+void wcom_stdio_pump_set_attach_handler(void (*handler)(void));
+
 /// Attach a client: buffered and future stdio data is sent to client_id as
 /// console_data events carrying event_id. Re-attaching with the same
 /// client_id/event_id just extends the deadline; a different attachment

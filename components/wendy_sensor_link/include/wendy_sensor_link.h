@@ -23,6 +23,11 @@ extern "C" {
  * Device management may start normally after any error. */
 esp_err_t wendy_sensor_link_init(void);
 
+/* Reports retained initialization failures to the current console. Core calls
+ * this on a new console attachment, after startup has finished. Does not retry
+ * sensors or report capture errors. A successful retry clears prior failures. */
+void wendy_sensor_link_log_startup(void);
+
 struct wendy_sensor_link_stats {
     uint64_t frames_submitted;
     uint64_t frames_completed;

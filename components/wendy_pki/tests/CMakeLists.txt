@@ -63,7 +63,7 @@ target_link_libraries(crypto_test PRIVATE pki)
 add_executable(verify_test verify_test.c)
 target_link_libraries(verify_test PRIVATE pki)
 add_executable(renewal_test renewal_test.c)
-target_compile_definitions(renewal_test PRIVATE WENDY_PKI_PEER_CA_HOST_TEST=1)
+target_compile_definitions(renewal_test PRIVATE WENDY_PKI_PEER_CA_HOST_TEST=1 CONFIG_MBEDTLS_SSL_TLS1_3_SIG_MLDSA65=1)
 target_include_directories(renewal_test PRIVATE ../../wendy_net_common/include stubs ../include ../src
     ../../wendy_conf/include ../../nanopb)
 target_sources(renewal_test PRIVATE ../src/wendy_pki_est.c ../src/wendy_pki_clock_observation.c ../src/wendy_pki_certificate_time.c ../src/wendy_pki_crypto.c)
@@ -103,6 +103,7 @@ add_test(NAME pki_public_timestamp COMMAND public_time_test "${CMAKE_CURRENT_LIS
 add_test(NAME pki_public_timestamp_future_clock COMMAND public_time_test "${CMAKE_CURRENT_LIST_DIR}/public-time-fixtures" 4102444800)
 add_test(NAME pki_renewal_fallback COMMAND renewal_test "${CMAKE_CURRENT_LIST_DIR}/fixtures/device-key.der")
 set_tests_properties(pki_renewal_fallback PROPERTIES TIMEOUT 20)
+add_test(NAME pki_classical_renewal_fallback COMMAND mesh_identity_test "${CMAKE_CURRENT_LIST_DIR}/fixtures/device-key.der")
 add_test(NAME pki_configuration_persistence COMMAND conf_test "${CMAKE_CURRENT_LIST_DIR}/fixtures")
 add_executable(der_bundle_test der_bundle_test.c)
 target_include_directories(der_bundle_test PRIVATE ../src)
@@ -173,6 +174,7 @@ add_test(NAME pki_broker_certificate_dates COMMAND "${GO_EXECUTABLE}" run
 set_tests_properties(pki_broker_certificate_dates PROPERTIES TIMEOUT 60)
 # Linux router vectors made by the WendyOS manifest signer: ML-DSA-65 and P-256.
 add_executable(lite_authority_test lite_authority_test.c)
+target_include_directories(lite_authority_test PRIVATE ../src)
 target_link_libraries(lite_authority_test PRIVATE pki)
 add_test(NAME lite_authority_policy COMMAND "${GO_EXECUTABLE}" run
     "${CMAKE_CURRENT_LIST_DIR}/lite_authority_test_driver.go"
@@ -189,6 +191,9 @@ add_test(NAME legacy_operator_authentication COMMAND "${GO_EXECUTABLE}" run
 set_tests_properties(legacy_operator_authentication PROPERTIES TIMEOUT 240)
 add_test(NAME pki_tls_interoperability COMMAND "${GO_EXECUTABLE}" run "${CMAKE_CURRENT_LIST_DIR}/tls_test_driver.go" "$<TARGET_FILE:tls_test>")
 set_tests_properties(pki_tls_interoperability PROPERTIES TIMEOUT 90)
+# The same accept paths (relay, LAN, stream) with non-self-signed pinned anchors.
+add_test(NAME pki_tls_issued_lite_anchor COMMAND "${GO_EXECUTABLE}" run "${CMAKE_CURRENT_LIST_DIR}/tls_test_driver.go" "$<TARGET_FILE:tls_test>")
+set_tests_properties(pki_tls_issued_lite_anchor PROPERTIES TIMEOUT 90 ENVIRONMENT WENDY_TEST_LITE_ANCHOR=issued)
 add_test(NAME pki_tls_mldsa65 COMMAND "${GO_EXECUTABLE}" run "${CMAKE_CURRENT_LIST_DIR}/tls_test_driver.go" "$<TARGET_FILE:tls_test>" "mldsa65")
 set_tests_properties(pki_tls_mldsa65 PROPERTIES TIMEOUT 90)
 
@@ -561,7 +566,8 @@ target_include_directories(resumption_interop_test PRIVATE ../src "${IDF_COMPONE
 target_link_libraries(resumption_interop_test PRIVATE pki)
 target_compile_definitions(resumption_interop_test PRIVATE WENDY_MESH_TEST_LOG=1)
 target_compile_options(resumption_interop_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
-foreach(role client server pair leaf-server classical-pair reject-client reject-server)
+foreach(role client server pair leaf-server leaf-server-issued leaf-server-twin issued-pin-server
+        classical-pair reject-client reject-server)
     add_test(NAME pki_ble_resumption_${role} COMMAND "${GO_EXECUTABLE}" run
         "${CMAKE_CURRENT_LIST_DIR}/resumption_interop_driver.go" "$<TARGET_FILE:resumption_interop_test>" mldsa65 ${role})
     set_tests_properties(pki_ble_resumption_${role} PROPERTIES TIMEOUT 90)

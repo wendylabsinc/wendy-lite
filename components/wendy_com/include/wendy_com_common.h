@@ -45,9 +45,13 @@ struct wcom_app_delegate {
                                    const char **enrolled_device_id);
     void (*on_get_device_info)(const char **os, const char **os_version,
                                const char **cpu_architecture, const char **target,
-                               bool *wasm_app_support, bool *native_app_support);
+                               const char **board, bool *wasm_app_support,
+                               bool *native_app_support);
     void (*on_get_build_info)(const char **os_version, const char **build_profile,
                               const char **build_tool);
+    /* Called on the com task for a new console attachment, not lease renewals.
+     * Must not block; may log retained startup diagnostics. */
+    void (*on_console_attach)(void);
 };
 
 struct wcom_hosted_companion_delegate {
@@ -80,6 +84,7 @@ struct wcom_sensor_descriptor {
         struct {
             wendy_lite_sensorlink_VideoFormat_Codec codec;
             uint32_t width, height, fps;
+            float nominal_horizontal_fov_deg;
         } video;
         struct {
             wendy_lite_sensorlink_AudioFormat_Codec codec;

@@ -160,6 +160,9 @@ Activate ESP-IDF first: 6.0.3, or 6.1 for the ESP32-S31. `tools/configure.py`
 does not select ESP-IDF, and it stops when the active version is not the
 correct one.
 
+For standalone native projects on Windows using the current esp-pqc pin, run
+`$env:IDF_PATH = $env:IDF_PATH.Replace('\', '/')` after `export.ps1`.
+
 ```sh
 tools/configure.py board=esp32c6_devkit_c_1_n8 app_type=native wendy_net=true \
   cloud_tunnel=true chain_algorithm=ecdsa_p256
@@ -181,8 +184,8 @@ idf.py build
 | `chain_algorithm` | `ecdsa_p256`, `ml_dsa` | The signature algorithm of the device certificate chain: ECDSA P-256 (classical) or ML-DSA (post-quantum). On a board without PSRAM, `ml_dsa` gives a warning. |
 
 Give each value that the board does not set. There are no default values. The
-firmware stores the values that you give (`CONFIG_WENDY_BUILD_PROFILE`), and
-the device reports them to the Wendy CLI.
+firmware stores the values that you give (`CONFIG_WENDY_BUILD_PROFILE`) and
+the board (`CONFIG_WENDY_BOARD`), and the device reports them to the Wendy CLI.
 
 #### Boards
 
@@ -334,7 +337,11 @@ On the ESP32-S31, add `--preview` after `idf.py`, as in the
 ## SensorLink
 
 The Seeed Studio XIAO ESP32S3 Sense board streams its camera and its
-microphone over SensorLink. Channel 0 streams 800×600 MJPEG video. Channel 1
+microphone over SensorLink. Channel 0 streams MJPEG at the detected sensor's
+maximum supported resolution, or at 640×480 if startup at maximum resolution
+fails. When channel 0 offers a higher resolution, channel 2 offers 640×480 on
+the same input. Both camera modes report the stock lens's estimated horizontal
+field of view when known. Channel 1
 streams signed 16-bit little-endian PCM audio at 16 kHz, mono, in chunks of
 20 ms or more. The two are separate inputs and can stream at the same time,
 to one client or to two.
