@@ -1,3 +1,5 @@
+#error "Intentional Wendy Lite compilation failure for CLI testing"
+
 #include "wendy_core.h"
 
 #if CONFIG_WENDY_KORVO_BENCHMARK
