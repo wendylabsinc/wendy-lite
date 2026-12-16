@@ -8,6 +8,7 @@
 #include <mbedtls/oid.h>
 #include <mbedtls/pk.h>
 #include "wendy_pki_crypto.h"
+#include "wendy_pki_parsed_identity.h"
 #include <mbedtls/x509_crt.h>
 
 static int p256(const mbedtls_x509_crt *cert)
@@ -32,7 +33,6 @@ int wendy_pki_lite_authority_from_header(const char *header, uint8_t **out, size
     mbedtls_x509_crt_init(&cert);
     int result = -1;
     size_t der_size = 0, encoded_size = 0;
-    uint8_t hash[32];
     if (!der || !encoded ||
         mbedtls_base64_decode(der, size, &der_size, (const unsigned char *)header, size) ||
         !der_size ||
@@ -46,16 +46,22 @@ int wendy_pki_lite_authority_from_header(const char *header, uint8_t **out, size
         cert.MBEDTLS_PRIVATE(sig_md) != MBEDTLS_MD_SHA256 ||
         cert.MBEDTLS_PRIVATE(sig_pk) != MBEDTLS_PK_SIGALG_ECDSA)
         goto done;
-    /* Two forms over the same key and subject: the self-signed twin, which
-     * must carry its own valid signature, or the CA issued by the tenant's
-     * Lite parent. That parent never reaches the board, so the issued form,
-     * like the twin, is trusted only as a pin from this authenticated response. */
-    if (cert.subject_raw.len == cert.issuer_raw.len &&
-        !memcmp(cert.subject_raw.p, cert.issuer_raw.p, cert.subject_raw.len) &&
-        (wendy_pki_sha256(cert.tbs.p, cert.tbs.len, hash) ||
-         mbedtls_pk_verify(&cert.pk, MBEDTLS_MD_SHA256, hash, sizeof hash,
-                           cert.MBEDTLS_PRIVATE(sig).p, cert.MBEDTLS_PRIVATE(sig).len)))
+    /* The CA issued by the tenant's Lite parent never reaches the board with
+     * that parent, so it is trusted only as a pin from this authenticated
+     * response. Classical-only firmware refuses the self-signed form. */
+#if WENDY_PKI_LITE_ISSUED_ONLY
+    if (pki_certificate_self_issued(&cert))
         goto done;
+#else
+    {
+        uint8_t hash[32];
+        if (pki_certificate_self_issued(&cert) &&
+            (wendy_pki_sha256(cert.tbs.p, cert.tbs.len, hash) ||
+             mbedtls_pk_verify(&cert.pk, MBEDTLS_MD_SHA256, hash, sizeof hash,
+                               cert.MBEDTLS_PRIVATE(sig).p, cert.MBEDTLS_PRIVATE(sig).len)))
+            goto done;
+    }
+#endif
     /* Trust bootstrap does not depend on the device's initial wall clock.
      * Normal TLS validation still checks this CA's lifetime when it is used. */
     *out = der;
@@ -67,6 +73,19 @@ done:
     free(der);
     mbedtls_x509_crt_free(&cert);
     return result;
+}
+
+bool wendy_pki_lite_authority_usable(const uint8_t *der, size_t size)
+{
+    if (!der || !size) return false;
+    if (!WENDY_PKI_LITE_ISSUED_ONLY) return true;
+    if (wendy_pki_crypto_init()) return false;
+    mbedtls_x509_crt cert;
+    mbedtls_x509_crt_init(&cert);
+    bool usable = !mbedtls_x509_crt_parse_der(&cert, der, size) && cert.raw.len == size &&
+                  !pki_certificate_self_issued(&cert);
+    mbedtls_x509_crt_free(&cert);
+    return usable;
 }
 
 /* mbedTLS exposes the decoded keyUsage bits but not its critical flag. Read

@@ -266,6 +266,19 @@ static int load_certificate(nvs_handle_t h, const char *name, uint8_t **bytes, s
 {
     return load_blob(h, name, bytes, size) || import_certificate(bytes, size) ? -1 : 0;
 }
+/* The pinned Lite operator authority, if this firmware still trusts it. */
+static bool have_lite_authority(nvs_handle_t h)
+{
+    uint8_t *der = NULL;
+    size_t size = 0;
+    bool loaded = !load_certificate(h, "lite_ca", &der, &size);
+    bool usable = loaded && wendy_pki_lite_authority_usable(der, size);
+    if (loaded && !usable)
+        ESP_LOGW(TAG, "stored Lite operator authority is self-signed or invalid and no longer "
+                      "trusted; renewing to obtain the issued form");
+    free(der);
+    return usable;
+}
 #if CONFIG_WENDY_NET_PEER
 struct public_der_context {
     struct pki_der_source source;
@@ -1519,11 +1532,12 @@ static esp_err_t connect_identity(wendy_pki_connection **connection)
     esp_err_t authority_status = nvs_get_blob(h, "lite_ca", NULL, &authority_size);
     if (authority_status != ESP_OK && authority_status != ESP_ERR_NVS_NOT_FOUND)
         goto done;
-    /* Existing installations predate the separately pinned Lite authority.
-     * Renew their still-valid identity to obtain it through authenticated PKI.
-     * Only the tunnel uses this pin, so maintenance does not renew for it. */
-    bool have_authority = authority_status == ESP_OK && authority_size > 0 &&
-                          authority_size <= PKI_MAX_RESPONSE;
+    /* Existing installations predate the separately pinned Lite authority, or
+     * hold a self-signed one that classical-only firmware no longer trusts.
+     * Renew their still-valid identity to obtain the issued form through
+     * authenticated PKI. Only the tunnel uses this pin, so maintenance does
+     * not renew for it. */
+    bool have_authority = authority_status == ESP_OK && have_lite_authority(h);
     bool renew_due = have_pending || !stored || (connection && !have_authority) ||
                      time(NULL) >= renew_at;
     if (renew_due)
@@ -1547,8 +1561,7 @@ static esp_err_t connect_identity(wendy_pki_connection **connection)
             renew_at = renewal_date(&issued_leaf, expires);
             leaf = issued_leaf;
             /* A renewal without the authority header installs no pin. */
-            have_authority = nvs_get_blob(h, "lite_ca", NULL, &authority_size) == ESP_OK &&
-                             authority_size > 0 && authority_size <= PKI_MAX_RESPONSE;
+            have_authority = have_lite_authority(h);
         }
     }
 #if PKI_REFRESH_PEER_CAS

@@ -125,9 +125,10 @@ func main() {
 	root := certificate()
 	rootDER := issue(root, root, rootKey, rootKey)
 	encoded := base64.StdEncoding.EncodeToString
-	authority("valid-pathlen-zero", encoded(rootDER), rootDER, true)
-	// The issued form (X-Wendy-Lite-Anchor: issued): same key and subject,
-	// signed by the tenant's Lite parent, which the board never receives.
+	// Classical-only firmware refuses the self-signed form, even when valid.
+	authority("self-signed", encoded(rootDER), rootDER, false)
+	// The issued form (X-Wendy-Lite-Anchor: issued), signed by the tenant's
+	// Lite parent, which the board never receives.
 	parentKey := newKey(elliptic.P256())
 	liteParent := certificate()
 	liteParent.Subject.CommonName = "Lite test parent"
@@ -136,25 +137,16 @@ func main() {
 	must(err)
 	issuedDER := issue(root, liteParent, rootKey, parentKey)
 	authority("issued-pathlen-zero", encoded(issuedDER), issuedDER, true)
-	for _, form := range []string{"self-signed", "issued"} {
+	{
 		for _, name := range []string{
 			"not-ca", "missing-basic-constraints", "missing-key-usage", "wrong-key-usage", "extra-key-usage",
 			"omitted-path-length", "unlimited-path-length", "positive-path-length", "negative-path-length",
-			"wrong-self-signature", "p384-key", "rsa-key", "ed25519-key", "sha384-signature",
+			"p384-key", "rsa-key", "ed25519-key", "sha384-signature",
 			"rsa-parent", "expired", "future", "tampered", "truncated", "extra-der", "two-authorities",
 		} {
 			template := certificate()
-			parent := template
-			var key, signer crypto.Signer = rootKey, rootKey
-			issued := form == "issued"
-			if issued {
-				if name == "wrong-self-signature" {
-					continue // Self-signature properties of the twin only.
-				}
-				parent, signer = liteParent, parentKey
-			} else if name == "rsa-parent" {
-				continue
-			}
+			var key, signer crypto.Signer = rootKey, parentKey
+			parent := liteParent
 			valid := false
 			switch name {
 			case "not-ca":
@@ -180,25 +172,14 @@ func main() {
 			case "extra-key-usage":
 				template.KeyUsage |= x509.KeyUsageCRLSign
 				valid = true
-			case "wrong-self-signature":
-				signer = otherKey
 			case "p384-key":
 				key = newKey(elliptic.P384())
-				if !issued {
-					signer = key
-				}
 			case "rsa-key":
 				key, err = rsa.GenerateKey(rand.Reader, 2048)
 				must(err)
-				if !issued {
-					signer, template.SignatureAlgorithm = key, x509.SHA256WithRSA
-				}
 			case "ed25519-key":
 				_, key, err = ed25519.GenerateKey(rand.Reader)
 				must(err)
-				if !issued {
-					signer, template.SignatureAlgorithm = key, x509.PureEd25519
-				}
 			case "sha384-signature":
 				template.SignatureAlgorithm = x509.ECDSAWithSHA384
 			case "rsa-parent":
@@ -214,8 +195,8 @@ func main() {
 			switch name {
 			case "tampered":
 				der[len(der)-1] ^= 1
-				// The issued form's signature cannot be checked without its parent.
-				valid = issued
+				// The signature cannot be checked without the Lite parent.
+				valid = true
 			case "truncated":
 				der = der[:len(der)-1]
 			case "extra-der":
@@ -223,7 +204,7 @@ func main() {
 			case "two-authorities":
 				der = append(der, rootDER...)
 			}
-			authority(form+"-"+name, encoded(der), der, valid)
+			authority("issued-"+name, encoded(der), der, valid)
 		}
 	}
 
@@ -233,7 +214,7 @@ func main() {
 		for attempt := 0; attempt < 100; attempt++ {
 			template := certificate()
 			extension(template, asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 65441, 99, 1}, false, make([]byte, padding))
-			der := issue(template, template, rootKey, rootKey)
+			der := issue(template, liteParent, rootKey, parentKey)
 			if len(der) == size {
 				return der
 			}
@@ -274,8 +255,9 @@ func main() {
 		authority(fmt.Sprintf("noncanonical-padding-%d", size%3), noncanonical, der, false)
 	}
 
-	// The Lite Device CA pin in both forms: the board's own identity and peer
-	// device chains verify against either, including the other form's chain.
+	// The Lite Device CA pin: the board's own identity and peer device chains
+	// verify against the issued form only. A self-signed copy on the wire is
+	// never an anchor; in the device roots it fails the whole bundle.
 	liteDeviceCA := func(key, signer crypto.Signer, parent *x509.Certificate, change func(*x509.Certificate)) []byte {
 		template := certificate()
 		template.Subject = pkix.Name{CommonName: organization + " Lite Device CA"}
@@ -292,6 +274,9 @@ func main() {
 	deviceCAKey := newKey(elliptic.P256())
 	twinDER := liteDeviceCA(deviceCAKey, deviceCAKey, nil, nil)
 	issuedCADER := liteDeviceCA(deviceCAKey, parentKey, liteParent, nil)
+	selfSignedOperatorCA := liteDeviceCA(otherKey, otherKey, nil, func(t *x509.Certificate) {
+		t.Subject = pkix.Name{CommonName: organization + " Lite Operator CA"}
+	})
 	otherKey2 := newKey(elliptic.P256())
 	otherCADER := liteDeviceCA(otherKey2, parentKey, liteParent, nil)
 	const deviceID = "00000000-0000-4000-8000-000000000004"
@@ -313,10 +298,12 @@ func main() {
 		chain, roots []byte
 		valid        bool
 	}{
-		{"twin-chain-twin-pin", join(deviceLeafDER, twinDER), twinDER, true},
 		{"issued-chain-issued-pin", join(deviceLeafDER, issuedCADER), issuedCADER, true},
-		{"issued-chain-twin-pin", join(deviceLeafDER, issuedCADER), twinDER, true},
-		{"twin-chain-issued-pin", join(deviceLeafDER, twinDER), issuedCADER, true},
+		{"self-signed-chain-issued-pin", join(deviceLeafDER, twinDER), issuedCADER, true},
+		{"self-signed-chain-self-signed-pin", join(deviceLeafDER, twinDER), twinDER, false},
+		{"issued-chain-self-signed-pin", join(deviceLeafDER, issuedCADER), twinDER, false},
+		{"issued-chain-issued-and-self-signed-pins", join(deviceLeafDER, issuedCADER), join(issuedCADER, twinDER), false},
+		{"issued-chain-self-signed-operator-ca-root", join(deviceLeafDER, issuedCADER), join(issuedCADER, selfSignedOperatorCA), false},
 		{"leaf-issued-pin", deviceLeafDER, issuedCADER, true},
 		{"issued-chain-other-key-pin", join(deviceLeafDER, issuedCADER), otherCADER, false},
 		{"issued-chain-unrelated-pin", join(deviceLeafDER, issuedCADER), rootDER, false},
@@ -339,7 +326,7 @@ func main() {
 		der        []byte
 		valid      bool
 	}{
-		{"twin", "twin", twinDER, true},
+		{"self-signed", "other", twinDER, false},
 		{"issued", "issued", issuedCADER, true},
 		{"issued-other-tenant", "issued", liteDeviceCA(deviceCAKey, parentKey, liteParent, func(t *x509.Certificate) {
 			t.Subject.CommonName = "3558fd76-afc7-466e-9613-6b715296a526 Lite Device CA"

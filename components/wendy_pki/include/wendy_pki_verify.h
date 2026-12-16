@@ -5,13 +5,27 @@
 #include <stdint.h>
 #include <time.h>
 #include "wendy_peer_role.h"
+#if ESP_PLATFORM
+#include "sdkconfig.h"
+#endif
+/* Classical-only firmware trusts a Lite Device or Operator CA only in the form
+ * issued by the tenant's Lite parent, never self-signed. */
+#if CONFIG_MBEDTLS_SSL_TLS1_3_SIG_MLDSA65
+#define WENDY_PKI_LITE_ISSUED_ONLY 0
+#else
+#define WENDY_PKI_LITE_ISSUED_ONLY 1
+#endif
 #define WENDY_LITE_AUTHORITY_HEADER_MAX 4096
 /* Decode the authenticated enrollment header into one P-256 CA with pathLen 0,
- * signed ECDSA-SHA256: the self-signed twin or the CA issued by the tenant's
- * Lite parent (X-Wendy-Lite-Anchor: issued), whose signature cannot be checked.
+ * signed ECDSA-SHA256 by the tenant's Lite parent (X-Wendy-Lite-Anchor: issued),
+ * whose signature cannot be checked. ML-DSA-capable firmware also accepts the
+ * self-signed form, checking its self-signature.
  * This establishes only the Lite operator pin, never device/TSA/HTTPS trust.
  * On success the caller owns size bytes of DER and releases them with free(). */
 int wendy_pki_lite_authority_from_header(const char *header, uint8_t **der, size_t *size);
+/* Whether a stored Lite operator pin (one DER certificate) is still trusted:
+ * classical-only firmware refuses one that is self-signed. */
+bool wendy_pki_lite_authority_usable(const uint8_t *der, size_t size);
 /* After TLS verification against the isolated Lite operator CA, enforce the
  * exact Lite operator profile and the locally enrolled tenant. */
 int wendy_pki_verify_lite_operator(const uint8_t *der, size_t size, const char *tenant);

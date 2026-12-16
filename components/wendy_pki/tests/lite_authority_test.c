@@ -99,13 +99,15 @@ int main(int argc, char **argv)
         free(roots);
         free(key);
     } else if (!strcmp(argv[1], "anchor")) {
-        /* anchor CA valid|invalid TENANT issued|twin|other */
+        /* anchor CA valid|invalid TENANT issued|other */
         assert(argc == 6);
         mbedtls_x509_crt cert;
         mbedtls_x509_crt_init(&cert);
         assert(!mbedtls_x509_crt_parse_der(&cert, data, size));
         result = pki_lite_device_anchor(&cert, argv[4]) ? 0 : -1;
         assert(pki_issued_lite_device_ca(&cert) == !strcmp(argv[5], "issued"));
+        /* A stored pin is usable exactly when it is not self-signed. */
+        assert(wendy_pki_lite_authority_usable(data, size) == !pki_certificate_self_issued(&cert));
         mbedtls_x509_crt_free(&cert);
     } else if (!strcmp(argv[1], "operator")) {
         assert(argc == 5);
