@@ -125,7 +125,7 @@ func main() {
 	root := certificate()
 	rootDER := issue(root, root, rootKey, rootKey)
 	encoded := base64.StdEncoding.EncodeToString
-	// Classical-only firmware refuses the self-signed form, even when valid.
+	// Firmware refuses the self-signed form, even when valid.
 	authority("self-signed", encoded(rootDER), rootDER, false)
 	// The issued form (X-Wendy-Lite-Anchor: issued), signed by the tenant's
 	// Lite parent, which the board never receives.
@@ -321,6 +321,30 @@ func main() {
 	mldsaParent := certificate()
 	mldsaParent.Subject.CommonName = organization + " Intermediate CA"
 	mldsaParent.SignatureAlgorithm = 0
+	// ML-DSA device roots beside the Lite pin, as an ML-DSA-capable board holds
+	// them: a self-signed Lite CA there fails the whole bundle on every build.
+	mldsaRoot := certificate()
+	mldsaRoot.Subject.CommonName = "Lite test ML-DSA root"
+	mldsaRoot.SignatureAlgorithm = 0
+	mldsaRoot.MaxPathLen, mldsaRoot.MaxPathLenZero = -1, false
+	mldsaRootDER := issue(mldsaRoot, mldsaRoot, mldsaKey, mldsaKey)
+	for _, test := range []struct {
+		name  string
+		roots []byte
+		valid bool
+	}{
+		{"mldsa-root-issued-pin", join(mldsaRootDER, issuedCADER), true},
+		{"mldsa-root-issued-and-self-signed-pins", join(mldsaRootDER, issuedCADER, twinDER), false},
+		{"mldsa-root-self-signed-operator-ca", join(mldsaRootDER, issuedCADER, selfSignedOperatorCA), false},
+	} {
+		expected := "invalid"
+		if test.valid {
+			expected = "valid"
+		}
+		run("device", write(test.name+".chain", join(deviceLeafDER, issuedCADER)), expected,
+			write(test.name+".roots", test.roots), keyPath, organization, deviceID)
+		fmt.Println("PASS Lite Device CA", test.name)
+	}
 	for _, test := range []struct {
 		name, form string
 		der        []byte

@@ -32,7 +32,8 @@ bool pki_est_complete(const struct pki_est_stream *stream);
 void pki_est_free(struct pki_est_stream *stream);
 
 /* The authenticated, tenant-specific EST response supplies the CA hierarchy.
- * The classical twin already held by the board binds it to this enrollment. */
+ * The issued Lite Device CA already held by the board binds it to this
+ * enrollment; a self-signed one is refused. */
 struct pki_est_classical_scope {
     uint8_t issuer[256];
     size_t issuer_size;

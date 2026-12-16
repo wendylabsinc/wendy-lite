@@ -93,7 +93,7 @@ func main() {
 	liteRootDER := anchor(&liteRoot, liteRootKey, true)
 	must(os.WriteFile(filepath.Join(directory, "lite-root.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: liteRootDER}), 0600))
 	// The self-signed form of that authority (same key and subject), which
-	// classical-only firmware refuses as a pin.
+	// firmware refuses as a pin.
 	selfSignedLiteRoot := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: anchor(&liteRoot, liteRootKey, false)})
 	must(os.WriteFile(filepath.Join(directory, "lite-root-self-signed.pem"), selfSignedLiteRoot, 0600))
 	leaf := func(name string, expiry time.Time, usages []x509.ExtKeyUsage, uri string, issuer crypto.Signer, parent *x509.Certificate, signature x509.SignatureAlgorithm) (tls.Certificate, []byte, []byte) {

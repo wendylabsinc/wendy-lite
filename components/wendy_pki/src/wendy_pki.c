@@ -1533,7 +1533,7 @@ static esp_err_t connect_identity(wendy_pki_connection **connection)
     if (authority_status != ESP_OK && authority_status != ESP_ERR_NVS_NOT_FOUND)
         goto done;
     /* Existing installations predate the separately pinned Lite authority, or
-     * hold a self-signed one that classical-only firmware no longer trusts.
+     * hold a self-signed one that firmware no longer trusts.
      * Renew their still-valid identity to obtain the issued form through
      * authenticated PKI. Only the tunnel uses this pin, so maintenance does
      * not renew for it. */

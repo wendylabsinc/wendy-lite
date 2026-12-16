@@ -2616,8 +2616,7 @@ static int http_request(const char *url, const char *type, const char *token, co
     int answer = -1;
     char headers[1400];
     /* Ask for the Lite CAs issued by the tenant Lite parent. A server without
-     * the selector serves self-signed Lite CAs, which classical-only firmware
-     * refuses. */
+     * the selector serves self-signed Lite CAs, which firmware refuses. */
     static const char lite_anchor[] = "X-Wendy-Lite-Anchor: issued\r\n";
     int n = est ? snprintf(headers, sizeof headers,
                            "GET %s HTTP/1.1\r\nHost: %s\r\nAccept: application/pkcs7-mime\r\n%s"
@@ -2702,7 +2701,7 @@ static int http_request(const char *url, const char *type, const char *token, co
             ESP_LOGI("wendy_pki", "Lite CA form: issued by the tenant Lite parent (acknowledged)");
         else
             ESP_LOGW("wendy_pki", "PKI did not acknowledge X-Wendy-Lite-Anchor: issued; "
-                     "it serves self-signed Lite CAs, which classical-only firmware refuses");
+                     "it serves self-signed Lite CAs, which firmware refuses");
     }
     answer = 0;
 done:

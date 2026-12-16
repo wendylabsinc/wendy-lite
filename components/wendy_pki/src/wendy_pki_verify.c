@@ -147,11 +147,9 @@ static int verify_roots_direct(const uint8_t *data, size_t size)
         int parsed = mbedtls_x509_crt_parse_der_nocopy(&cert, der, bytes);
         int valid = !parsed && cert.MBEDTLS_PRIVATE(ca_istrue) && !cert.next &&
                     !wendy_pki_certificate_policy(&cert, true);
-#if WENDY_PKI_LITE_ISSUED_ONLY
         if (!parsed && pki_self_signed_lite_ca(&cert))
             ESP_LOGE("wendy_pki", "device CA bundle holds a self-signed Lite CA, which this "
                      "firmware no longer trusts: re-enroll over USB with the issued Lite Device CA");
-#endif
         mbedtls_x509_crt_free(&cert);
         if (parsed == MBEDTLS_ERR_X509_ALLOC_FAILED)
             result = WENDY_PKI_VERIFY_RETRY;
@@ -336,11 +334,9 @@ int wendy_pki_certificate_policy(const mbedtls_x509_crt *cert, bool trust_anchor
     } else {
         return -1;
     }
-#if WENDY_PKI_LITE_ISSUED_ONLY
-    /* Anchor or path element: classical-only firmware trusts a Lite CA only
-     * as issued by the tenant's Lite parent. */
+    /* Anchor or path element: a Lite CA is trusted only as issued by the
+     * tenant's Lite parent, never self-signed. */
     if (pki_self_signed_lite_ca(cert)) return -1;
-#endif
     if (trust_anchor) return 0;
 
     der input = {cert->raw.p, cert->raw.p, cert->raw.len, cert->raw.len, 0};
@@ -717,7 +713,9 @@ static void est_order(void *context)
         goto done;
     if (job->own) {
         own = parse_cert_borrowed(job->own->der, job->own->size);
-        if (!own || !same_name(&parsed[leaf]->pk_raw, &own->pk_raw) ||
+        /* A self-signed own Lite Device CA never enters the snapshot. */
+        if (!own || pki_certificate_self_issued(own) ||
+            !same_name(&parsed[leaf]->pk_raw, &own->pk_raw) ||
             !same_name(&parsed[leaf]->subject_raw, &own->subject_raw))
             goto done;
     }

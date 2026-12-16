@@ -166,12 +166,12 @@ ML-DSA chain. The Lite parent never reaches the board: firmware trusts the
 issued form only as a pin from the authenticated enrollment response or, for
 the Lite Device CA, from the device CA bundle installed over USB.
 
-Classical-only firmware (without ML-DSA verification) never trusts a self-signed
-Lite Device CA or Lite Operator CA. It refuses one in the
+Firmware never trusts a self-signed Lite Device CA or Lite Operator CA, with or
+without ML-DSA verification. It refuses one in the
 `X-Wendy-Lite-Operator-Authority` header, in a pending issuance, in the stored
-operator pin and in the device CA bundle, and never uses one as a chain element.
-A self-signed copy that a peer sends alongside its leaf is ignored: the pin
-decides. ML-DSA-capable firmware is unchanged and still accepts either form.
+operator pin, in the device CA bundle and in the peer CA snapshot, and never
+uses one as a chain element. A self-signed copy that a peer sends alongside its
+leaf is ignored: the pin decides.
 
 This firmware therefore cannot enroll against a PKI that serves only the
 self-signed Lite CAs. A board updated from older firmware recovers as follows:
