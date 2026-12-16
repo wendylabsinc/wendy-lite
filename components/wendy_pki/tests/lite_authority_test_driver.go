@@ -120,13 +120,23 @@ func main() {
 		run("authority", write(name+".header", []byte(header)), expected, write(name+".der", der))
 		fmt.Println("PASS Lite authority", name)
 	}
+	// A stored pin has the same profile as the header's certificate.
+	pin := func(name string, der []byte, valid bool) {
+		authority(name, base64.StdEncoding.EncodeToString(der), der, valid)
+		expected := "invalid"
+		if valid {
+			expected = "valid"
+		}
+		run("pin", write(name+".pin", der), expected)
+		fmt.Println("PASS Lite stored pin", name)
+	}
 	rootKey := newKey(elliptic.P256())
 	otherKey := newKey(elliptic.P256())
 	root := certificate()
 	rootDER := issue(root, root, rootKey, rootKey)
 	encoded := base64.StdEncoding.EncodeToString
 	// Firmware refuses the self-signed form, even when valid.
-	authority("self-signed", encoded(rootDER), rootDER, false)
+	pin("self-signed", rootDER, false)
 	// The issued form (X-Wendy-Lite-Anchor: issued), signed by the tenant's
 	// Lite parent, which the board never receives.
 	parentKey := newKey(elliptic.P256())
@@ -136,7 +146,12 @@ func main() {
 	rsaParentKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	must(err)
 	issuedDER := issue(root, liteParent, rootKey, parentKey)
-	authority("issued-pathlen-zero", encoded(issuedDER), issuedDER, true)
+	pin("issued-pathlen-zero", issuedDER, true)
+	// Signed by its own key, with an issuer name that differs from its subject
+	// only in case: mbedTLS matches such names, so it is self-signed.
+	caseIssuer := certificate()
+	caseIssuer.Subject.CommonName = strings.ToLower(root.Subject.CommonName)
+	pin("self-signed-issuer-case", issue(root, caseIssuer, rootKey, rootKey), false)
 	{
 		for _, name := range []string{
 			"not-ca", "missing-basic-constraints", "missing-key-usage", "wrong-key-usage", "extra-key-usage",
@@ -204,7 +219,7 @@ func main() {
 			case "two-authorities":
 				der = append(der, rootDER...)
 			}
-			authority("issued-"+name, encoded(der), der, valid)
+			pin("issued-"+name, der, valid)
 		}
 	}
 
@@ -274,6 +289,10 @@ func main() {
 	deviceCAKey := newKey(elliptic.P256())
 	twinDER := liteDeviceCA(deviceCAKey, deviceCAKey, nil, nil)
 	issuedCADER := liteDeviceCA(deviceCAKey, parentKey, liteParent, nil)
+	// Self-signed, with an issuer name that differs from its subject only in case.
+	caseParent := certificate()
+	caseParent.Subject = pkix.Name{CommonName: strings.ToLower(organization + " Lite Device CA")}
+	caseIssuerDER := liteDeviceCA(deviceCAKey, deviceCAKey, caseParent, nil)
 	selfSignedOperatorCA := liteDeviceCA(otherKey, otherKey, nil, func(t *x509.Certificate) {
 		t.Subject = pkix.Name{CommonName: organization + " Lite Operator CA"}
 	})
@@ -302,6 +321,7 @@ func main() {
 		{"self-signed-chain-issued-pin", join(deviceLeafDER, twinDER), issuedCADER, true},
 		{"self-signed-chain-self-signed-pin", join(deviceLeafDER, twinDER), twinDER, false},
 		{"issued-chain-self-signed-pin", join(deviceLeafDER, issuedCADER), twinDER, false},
+		{"issued-chain-self-signed-issuer-case-pin", join(deviceLeafDER, issuedCADER), caseIssuerDER, false},
 		{"issued-chain-issued-and-self-signed-pins", join(deviceLeafDER, issuedCADER), join(issuedCADER, twinDER), false},
 		{"issued-chain-self-signed-operator-ca-root", join(deviceLeafDER, issuedCADER), join(issuedCADER, selfSignedOperatorCA), false},
 		{"leaf-issued-pin", deviceLeafDER, issuedCADER, true},

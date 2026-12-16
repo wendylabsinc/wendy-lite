@@ -23,6 +23,8 @@ int pki_parsed_peer_expiry(const mbedtls_x509_crt *cert, time_t *expires);
  * time. A date that cannot be read counts as outside the validity period. */
 uint32_t pki_parsed_date_flags(const mbedtls_x509_crt *cert, time_t now);
 bool pki_certificate_self_issued(const mbedtls_x509_crt *cert);
+/* Self-issued, or its signature verifies under its own key. */
+bool pki_certificate_self_signed(const mbedtls_x509_crt *cert);
 bool pki_classical_lite_issuer(const mbedtls_x509_crt *cert, const char *tenant);
 bool pki_classical_lite_leaf(const mbedtls_x509_crt *cert, const char *tenant);
 bool pki_lite_device_ca(const mbedtls_x509_crt *cert, const char *tenant);

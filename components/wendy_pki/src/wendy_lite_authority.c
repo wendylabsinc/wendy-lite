@@ -17,6 +17,20 @@ static int p256(const mbedtls_x509_crt *cert)
            mbedtls_pk_get_bitlen(&cert->pk) == 256;
 }
 
+/* The Lite Operator CA as pki-core issues it under the tenant's Lite parent.
+ * That parent never reaches the board, so the CA is trusted only as a pin
+ * from an authenticated enrollment response. A self-signed form is refused. */
+static bool authority_profile(const mbedtls_x509_crt *cert, size_t size)
+{
+    return cert->raw.len == size && !cert->next && p256(cert) &&
+           cert->MBEDTLS_PRIVATE(ca_istrue) &&
+           cert->MBEDTLS_PRIVATE(max_pathlen) == 1 && /* RFC 5280 pathLen = 0. */
+           (cert->MBEDTLS_PRIVATE(key_usage) & MBEDTLS_X509_KU_KEY_CERT_SIGN) &&
+           cert->MBEDTLS_PRIVATE(sig_md) == MBEDTLS_MD_SHA256 &&
+           cert->MBEDTLS_PRIVATE(sig_pk) == MBEDTLS_PK_SIGALG_ECDSA &&
+           !pki_certificate_self_signed(cert);
+}
+
 int wendy_pki_lite_authority_from_header(const char *header, uint8_t **out, size_t *out_size)
 {
     if (!out || !out_size)
@@ -38,18 +52,7 @@ int wendy_pki_lite_authority_from_header(const char *header, uint8_t **out, size
         !der_size ||
         mbedtls_base64_encode(encoded, size + 1, &encoded_size, der, der_size) ||
         encoded_size != size || memcmp(encoded, header, size) ||
-        mbedtls_x509_crt_parse_der(&cert, der, der_size) ||
-        cert.raw.len != der_size || cert.next || !p256(&cert) ||
-        !cert.MBEDTLS_PRIVATE(ca_istrue) ||
-        cert.MBEDTLS_PRIVATE(max_pathlen) != 1 || /* RFC 5280 pathLen = 0. */
-        !(cert.MBEDTLS_PRIVATE(key_usage) & MBEDTLS_X509_KU_KEY_CERT_SIGN) ||
-        cert.MBEDTLS_PRIVATE(sig_md) != MBEDTLS_MD_SHA256 ||
-        cert.MBEDTLS_PRIVATE(sig_pk) != MBEDTLS_PK_SIGALG_ECDSA)
-        goto done;
-    /* The CA issued by the tenant's Lite parent never reaches the board with
-     * that parent, so it is trusted only as a pin from this authenticated
-     * response. A self-signed form is refused. */
-    if (pki_certificate_self_issued(&cert))
+        mbedtls_x509_crt_parse_der(&cert, der, der_size) || !authority_profile(&cert, der_size))
         goto done;
     /* Trust bootstrap does not depend on the device's initial wall clock.
      * Normal TLS validation still checks this CA's lifetime when it is used. */
@@ -69,8 +72,7 @@ bool wendy_pki_lite_authority_usable(const uint8_t *der, size_t size)
     if (!der || !size || wendy_pki_crypto_init()) return false;
     mbedtls_x509_crt cert;
     mbedtls_x509_crt_init(&cert);
-    bool usable = !mbedtls_x509_crt_parse_der(&cert, der, size) && cert.raw.len == size &&
-                  !pki_certificate_self_issued(&cert);
+    bool usable = !mbedtls_x509_crt_parse_der(&cert, der, size) && authority_profile(&cert, size);
     mbedtls_x509_crt_free(&cert);
     return usable;
 }

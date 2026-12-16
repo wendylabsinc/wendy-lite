@@ -2875,6 +2875,12 @@ static int accept_peer(int fd, const uint8_t *key, size_t key_size, struct wendy
         if (fd >= 0) close(fd);
         return -1;
     }
+    /* The relay passes its Lite Operator Authority as the only root. */
+    if (lite && !wendy_pki_lite_authority_usable(roots.data, roots.size)) {
+        ESP_LOGW("wendy_pki", "Lite operator authority is self-signed or invalid; renewal required");
+        if (fd >= 0) close(fd);
+        return -1;
+    }
     wendy_pki_connection *c = pki_owned_calloc(1, sizeof *c);
     if (!c) { if (fd >= 0) close(fd); return -1; }
     c->allocation_scope = wendy_net_memory_scope_current();
@@ -2960,11 +2966,6 @@ int pki_tls_accept_lite(int fd, const uint8_t *key, size_t key_size, struct wend
                        struct wendy_conf_span roots, const char *tenant,
                        wendy_pki_connection **out, int64_t deadline)
 {
-    if (!wendy_pki_lite_authority_usable(roots.data, roots.size)) {
-        if (out) *out = NULL;
-        ESP_LOGW("wendy_pki", "Lite operator authority is self-signed or invalid; renewal required");
-        return -1;
-    }
     return accept_peer(fd, key, key_size, cert, roots, (struct wendy_conf_span){0}, tenant, out,
                        deadline, false, true, NULL, NULL, NULL);
 }

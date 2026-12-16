@@ -12,8 +12,8 @@
  * This establishes only the Lite operator pin, never device/TSA/HTTPS trust.
  * On success the caller owns size bytes of DER and releases them with free(). */
 int wendy_pki_lite_authority_from_header(const char *header, uint8_t **der, size_t *size);
-/* Whether a stored Lite operator pin (one DER certificate) is still trusted:
- * a self-signed one is not. */
+/* Whether a stored Lite operator pin (one DER certificate) still has the
+ * profile the header requires; a self-signed one does not. */
 bool wendy_pki_lite_authority_usable(const uint8_t *der, size_t size);
 /* After TLS verification against the isolated Lite operator CA, enforce the
  * exact Lite operator profile and the locally enrolled tenant. */

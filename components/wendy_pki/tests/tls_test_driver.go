@@ -90,6 +90,7 @@ func main() {
 	must(err)
 	liteRoot := *root
 	liteRoot.Subject = pkix.Name{CommonName: "separate Lite operator authority"}
+	liteRoot.MaxPathLen, liteRoot.MaxPathLenZero = 0, true
 	liteRootDER := anchor(&liteRoot, liteRootKey, true)
 	must(os.WriteFile(filepath.Join(directory, "lite-root.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: liteRootDER}), 0600))
 	// The self-signed form of that authority (same key and subject), which
