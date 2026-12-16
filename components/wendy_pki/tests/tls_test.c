@@ -331,6 +331,15 @@ int main(int argc, char **argv) {
     unsigned char *key = load(argv[1], &kn), *cert = load(argv[2], &cn), *root = load(argv[3], &rn);
     import_fixture(&cert, &cn);
     import_fixture(&root, &rn);
+    if (argc == 7 && !strncmp(argv[4], "http-est-", 9)) {
+        /* The driver checks the request headers and answers 404. */
+        struct pki_est_stream stream = {0};
+        assert(pki_http_get_est(argv[5], !strcmp(argv[4], "http-est-lite"),
+                                (struct wendy_conf_span){root, rn}, &stream));
+        pki_est_free(&stream);
+        free(key); free(cert); free(root);
+        return 0;
+    }
     if (argc == 7) {
         assert(!strncmp(argv[4], "http-", 5));
         bool renew = !strcmp(argv[4], "http-renew");
@@ -470,8 +479,10 @@ int main(int argc, char **argv) {
             wendy_net_memory_scope_leave(previous);
         key = NULL;
         assert(!owned.key && !owned.certificate && !owned.input_reservation);
+        /* A one-certificate presentation (trimmed Lite pin) needs no range reads. */
         if (!rc)
-            assert(source.reads >= source.count && source.ranges && !c->certificate.raw.len &&
+            assert(source.reads >= source.count && (source.ranges || getenv("WENDY_TLS_LITE_TRIM")) &&
+                   !c->certificate.raw.len &&
                    !c->roots.raw.len);
     } else if (stream_mode) {
         assert(!fcntl(fd, F_SETFL, O_NONBLOCK));
