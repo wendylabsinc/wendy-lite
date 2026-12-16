@@ -5,7 +5,17 @@ idf_component_register(
     PRIV_REQUIRES esp_hal_wdt wendy_pki wendy_net_peer wendy_sensor_link wendy_display esp_driver_tsens
 )
 
-if(CONFIG_IDF_TARGET_ESP32P4)
+# TEMPORARY workaround for an ESP-IDF 6.0.3 bug (espressif/esp-idf#19020,
+# IDFGH-18199). On the ESP32-P4, ESP-IDF can put a task stack in SPM, but the
+# cache-disable stack check in spi_flash/cache_utils.c rejects SPM stacks, and
+# the device resets. This block keeps SPM out of the heap, so that no stack
+# goes there. ESP-IDF 6.0.4 (release/v6.0 commit a28c236c) and 6.1 fix the
+# check, so the block applies only to older versions.
+# Remove this block, src/wendy_p4_spm_reservation.c,
+# tools/check_spm_reservation.py and its CI steps when Wendy Lite no longer
+# builds with ESP-IDF 6.0.3.
+if(CONFIG_IDF_TARGET_ESP32P4
+        AND "${IDF_VERSION_MAJOR}.${IDF_VERSION_MINOR}.${IDF_VERSION_PATCH}" VERSION_LESS "6.0.4")
     target_sources(${COMPONENT_LIB} PRIVATE "src/wendy_p4_spm_reservation.c")
     # Pull the reservation object out of the component archive before KEEP
     # retains its entry in the ESP-IDF heap reservation table.

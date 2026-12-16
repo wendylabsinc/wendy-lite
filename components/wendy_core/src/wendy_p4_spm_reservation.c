@@ -1,3 +1,9 @@
+/* TEMPORARY workaround for an ESP-IDF 6.0.3 bug (espressif/esp-idf#19020):
+ * the cache-disable stack check rejects task stacks in SPM. ESP-IDF 6.0.4 and
+ * 6.1 fix it, and wendy_core/CMakeLists.txt builds this file only with older
+ * versions. Remove this file when Wendy Lite moves to a newer ESP-IDF.
+ */
+
 #include "heap_memory_layout.h"
 #include "soc/soc.h"
 

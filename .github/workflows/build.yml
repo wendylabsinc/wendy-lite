@@ -114,6 +114,8 @@ jobs:
             set-target "$TARGET"
           idf.py "${idf_args[@]}" build
 
+      # TEMPORARY: remove this step together with the P4 SPM reservation, a
+      # workaround for an ESP-IDF 6.0.3 bug (components/wendy_core/CMakeLists.txt).
       - name: Verify SPM heap reservation
         shell: bash
         run: |
