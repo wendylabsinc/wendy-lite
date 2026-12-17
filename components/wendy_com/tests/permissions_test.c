@@ -137,6 +137,24 @@ static WendyComMessage exchange(struct wire *wire, int id, uint8_t channel, cons
     return response;
 }
 
+static void app_probe(struct wire *wire, int id, uint8_t channel, bool allowed)
+{
+    assert(wire->input_offset == wire->input_size);
+    wire->input_offset = wire->output_size = 0;
+    struct wcom_agent_msg_header header = {
+        .magic = WCOM_AGENT_MSG_MAGIC, .version = WCOM_AGENT_MSG_VERSION,
+        .category = WCOM_APP_CATEGORY, .channel = channel, .body_size = htons(3),
+    };
+    memcpy(wire->input, &header, sizeof header);
+    memcpy(wire->input + sizeof header, (uint8_t[]){0, 0, 1}, 3);
+    wire->input_size = sizeof header + 3;
+    _link_do_rx(_get_link(id));
+    _link_do_tx(_get_link(id));
+    assert(wire->input_offset == wire->input_size);
+    assert(wire->output_size == (allowed ? sizeof header + 4 : 0));
+    if (allowed) assert(!memcmp(wire->output + sizeof header, (uint8_t[]){0, 0, 0, 1}, 4));
+}
+
 static void handshake(struct wire *wire, int id)
 {
     WendyComMessage message = WendyComMessage_init_zero;
@@ -305,7 +323,9 @@ int main(void)
     expected_permission = WCOM_LINK_PERMISSION_SENSOR_ONLY;
     int device = wcom_add_socket_link_with_permission(&ops, &wire, NULL, expected_permission);
     assert(device > 0 && connection_callbacks == 1);
+    app_probe(&wire, device, 0, false);
     handshake(&wire, device);
+    app_probe(&wire, device, 0, false);
     check_device_commands(&wire, device, 0);
     channel_state(&wire, device, 7, true);
     check_device_commands(&wire, device, 7);
@@ -328,7 +348,13 @@ int main(void)
     expected_permission = WCOM_LINK_PERMISSION_FULL;
     int full = wcom_add_socket_link(&ops, &wire, NULL);
     assert(full != device && wcom_link_get_permission(full) == expected_permission);
+    app_probe(&wire, full, 0, false);
     handshake(&wire, full);
+    app_probe(&wire, full, 0, true);
+    app_probe(&wire, full, 7, false);
+    resetting = true;
+    app_probe(&wire, full, 0, false);
+    resetting = false;
     unsigned initial_management = management_calls;
     assert(command(&wire, full, 0, WendyComCommand_app_start_tag) == WendyComResult_WENDY_COM_RESULT_OK);
     assert(management_calls == initial_management + 1);
@@ -362,7 +388,9 @@ int main(void)
     wcom_remove_link(full);
     expected_permission = WCOM_LINK_PERMISSION_SENSOR_ONLY;
     device = wcom_add_socket_link_with_permission(&ops, &wire, NULL, expected_permission);
+    app_probe(&wire, device, 0, false);
     handshake(&wire, device);
+    app_probe(&wire, device, 0, false);
     check_device_commands(&wire, device, 0);
     assert(stdin_calls == 1);
     wcom_remove_link(device);

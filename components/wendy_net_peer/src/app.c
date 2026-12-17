@@ -1,3 +1,4 @@
+#include "wendy_net_tcp.h"
 #include "wendy_net_alloc.h"
 /* One bounded, device-authenticated app stream per TCP/TLS connection. */
 #include "wendy_net_peer.h"
@@ -624,27 +625,26 @@ static int relay_step(struct app_flow *f)
             return -1;
     }
     if (remote->offset < remote->size) {
-        ssize_t n = send(f->backend, remote->data + remote->offset, remote->size - remote->offset,
-                         MSG_DONTWAIT);
+        ssize_t n = wn_tcp_write(f->backend, remote->data + remote->offset, remote->size - remote->offset);
         if (n > 0) {
             remote->offset += n;
             progress = true;
-        } else if (!n || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR))
+        } else if (n != WN_TCP_AGAIN)
             return -1;
     }
     if (remote->eof && remote->offset == remote->size && !f->local_half) {
-        shutdown(f->backend, SHUT_WR);
+        wn_tcp_shutdown_write(f->backend);
         f->local_half = true;
     }
     if (local->offset == local->size && !local->eof) {
-        ssize_t n = recv(f->backend, local->data, sizeof local->data, MSG_DONTWAIT);
+        ssize_t n = wn_tcp_read(f->backend, local->data, sizeof local->data);
         if (n > 0) {
             local->offset = 0;
             local->size = n;
             progress = true;
         } else if (!n)
             local->eof = true;
-        else if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)
+        else if (n != WN_TCP_AGAIN)
             return -1;
     }
     if (local->offset < local->size) {
