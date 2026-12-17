@@ -18,6 +18,9 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      - name: Test release workflows without publishing
+        run: python3 .github/scripts/release_workflows_test.py
+
       - name: Generate build matrix from catalog
         id: gen
         run: |
@@ -437,7 +440,7 @@ jobs:
       - name: Download all artifacts
         uses: actions/download-artifact@v4
 
-      - name: Update nightly release
+      - name: Publish unique nightly release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -456,17 +459,19 @@ jobs:
             fi
             binaries+=("$binary")
           done <<< "$artifact_paths"
-          # Delete existing nightly release and tag if present
-          gh release delete nightly --yes --cleanup-tag 2>/dev/null || true
-          # Create new nightly pre-release at current commit. catalog.json ships
-          # alongside the binaries so consumers can discover the variants.
-          gh release create nightly \
-            --target "${{ github.sha }}" \
+          # Immutable release tags cannot be reused, even after deletion.
+          # Include the attempt so rerunning publication never reuses a tag.
+          tag="nightly-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" \
+            --target "$GITHUB_SHA" \
             --prerelease \
-            --title "Nightly" \
-            --notes "Automated nightly build from \`main\` ($(date -u '+%Y-%m-%d %H:%M UTC')), commit ${{ github.sha }}" \
+            --latest=false \
+            --title "Nightly $tag" \
+            --notes "Automated nightly build from main, commit $GITHUB_SHA" \
             "${binaries[@]}" \
             catalog.json
+          printf 'Published nightly: `%s` (commit `%s`). Use this tag in Promote Release.\n' \
+            "$tag" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
