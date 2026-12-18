@@ -15,11 +15,11 @@
 #include "wendy_net_alloc.h"
 #include "wendy_server_mesh.h"
 #include "wendy_server_pending.h"
-#include "esp_timer.h"
 #include <stdatomic.h>
 #endif
 #include "wendy_com_link.h"
 #include "esp_tls.h"
+#include "esp_timer.h"
 #include "mbedtls/x509_crt.h"
 #include "esp_log.h"
 #include "mdns.h"
@@ -30,6 +30,7 @@
 #include <netinet/tcp.h>
 #include <arpa/inet.h>
 #include <errno.h>
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -240,7 +241,9 @@ static void _add_link_exec(struct wcom_operation *op)
         return;
     }
 
-    ESP_LOGI(TAG, "add link %d", link_id);
+    int fd = -1;
+    esp_tls_get_conn_sockfd(aop->tls, &fd);
+    ESP_LOGI(TAG, "anonymous WendyCom link registered: fd=%d link=%d", fd, link_id);
 
     _links[slot].tls = aop->tls;
     _links[slot].link_id = link_id;
@@ -338,6 +341,7 @@ static void _server_task(void *arg)
     wendy_pki_work_enable();
     struct wendy_server_pending pending = {.fd = -1};
 #endif
+    unsigned anonymous_attempt = 0;
     for (;;) {
 #if CONFIG_WENDY_NET_PEER
         (void)wendy_pki_work_poll();
@@ -507,13 +511,21 @@ static void _server_task(void *arg)
             continue;
         }
 
+        ++anonymous_attempt;
+        ESP_LOGI(TAG, "anonymous TLS starting: attempt=%u fd=%d", anonymous_attempt, client_fd);
+        struct wendy_server_tls_trace trace;
+        int64_t started_us = esp_timer_get_time();
         int ret = wendy_server_anonymous_handshake(tls, client_fd,
-                                                   WENDY_SERVER_ANONYMOUS_HANDSHAKE_US);
+                                                   WENDY_SERVER_ANONYMOUS_HANDSHAKE_US, &trace);
+        int64_t elapsed_ms = (esp_timer_get_time() - started_us) / 1000;
         if (ret != 0) {
-            if (ret == WENDY_SERVER_TLS_HANDSHAKE_TIMEOUT)
-                ESP_LOGW(TAG, "TLS handshake timed out");
-            else
-                ESP_LOGE(TAG, "TLS handshake failed: 0x%x", -ret);
+            const char *operation = trace.socket_operation;
+            if (!operation)
+                operation = ret == WENDY_SERVER_TLS_HANDSHAKE_TIMEOUT ? "deadline" : "tls";
+            ESP_LOGW(TAG, "anonymous TLS failed: attempt=%u fd=%d operation=%s result=%d"
+                     " errno=%d elapsed_ms=%" PRId64 " read_waits=%u write_waits=%u",
+                     anonymous_attempt, client_fd, operation, ret, trace.socket_errno,
+                     elapsed_ms, trace.read_waits, trace.write_waits);
             close(client_fd);
             esp_tls_server_session_delete(tls);
             continue;
@@ -527,7 +539,9 @@ static void _server_task(void *arg)
             continue;
         }
 
-        ESP_LOGI(TAG, "accepted TLS connection (address family %d)", client_addr.ss_family);
+        ESP_LOGI(TAG, "anonymous TLS accepted: attempt=%u fd=%d elapsed_ms=%" PRId64
+                 " read_waits=%u write_waits=%u", anonymous_attempt, client_fd, elapsed_ms,
+                 trace.read_waits, trace.write_waits);
 
         struct _add_link_op *op = calloc(1, sizeof(*op));
         if (!op) {
