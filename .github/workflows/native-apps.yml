@@ -36,7 +36,7 @@ jobs:
           # chips (the chip of the variant) to compile it for, separated by
           # spaces. No chip: all the variants.
           APPS: |
-            blink-rgb
+            blink-led
             sensorlink-demo-source esp32c6
         run: |
           import json
@@ -170,3 +170,6 @@ jobs:
             idf_args+=(--preview)
           fi
           idf.py "${idf_args[@]}" gen_project_binary
+          # TEMPORARY: remove this check together with the P4 SPM reservation, a
+          # workaround for an ESP-IDF 6.0.3 bug (components/wendy_core/CMakeLists.txt).
+          python "$GITHUB_WORKSPACE/tools/check_spm_reservation.py" build

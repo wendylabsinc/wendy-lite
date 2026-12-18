@@ -43,7 +43,7 @@ int wendy_lite_verify_grant(const uint8_t *r, size_t n,
     uint64_t issued = u64(fields), expiry = u64(fields + 8);
     uint8_t hash[32];
     if (!issued || issued > INT64_MAX - 1800 || expiry <= issued ||
-        expiry - issued > 60 || issued > (uint64_t)now ||
+        expiry - issued > 60 || issued > (uint64_t)now + WENDY_LITE_GRANT_CLOCK_SKEW ||
         expiry <= (uint64_t)now || wendy_pki_sha256(r, n, hash) ||
         memcmp(hash, trust->grant_hash, 32) || memcmp(fields + 16, trust->session, 16) ||
         memcmp(fields + 64, device, 32) || memcmp(fields + 96, operator_id, 32) ||

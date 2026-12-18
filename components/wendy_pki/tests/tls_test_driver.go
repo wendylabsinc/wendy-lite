@@ -5,6 +5,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -60,8 +61,26 @@ func main() {
 	rootKey, err := newIssuer()
 	must(err)
 	root := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "test root"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
-	rootDER, err := x509.CreateCertificate(rand.Reader, root, root, rootKey.Public(), rootKey)
-	must(err)
+	// WENDY_TEST_LITE_ANCHOR=issued: the pinned anchors are not self-signed but
+	// issued by a parent that the board never receives, as pki-core serves
+	// the Lite CAs to firmware that sends X-Wendy-Lite-Anchor: issued.
+	selfSign := func(template *x509.Certificate, key crypto.Signer) []byte {
+		parent, signer := template, key
+		if os.Getenv("WENDY_TEST_LITE_ANCHOR") == "issued" {
+			parentKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+			must(err)
+			parent = &x509.Certificate{SerialNumber: big.NewInt(99), Subject: pkix.Name{CommonName: "undelivered Lite parent"}, NotBefore: template.NotBefore, NotAfter: template.NotAfter, IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+			parent.SubjectKeyId = []byte{1, 2, 3, 4}
+			signer = parentKey
+		}
+		der, err := x509.CreateCertificate(rand.Reader, template, parent, key.Public(), signer)
+		must(err)
+		return der
+	}
+	rootDER := selfSign(root, rootKey)
+	if parsed, err := x509.ParseCertificate(rootDER); err == nil && !bytes.Equal(parsed.RawIssuer, parsed.RawSubject) {
+		fmt.Println("anchors are issued, not self-signed")
+	}
 	rootPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: rootDER})
 	must(os.WriteFile(filepath.Join(directory, "root.pem"), rootPEM, 0600))
 	pool := x509.NewCertPool()
@@ -70,8 +89,7 @@ func main() {
 	must(err)
 	liteRoot := *root
 	liteRoot.Subject = pkix.Name{CommonName: "separate Lite operator authority"}
-	liteRootDER, err := x509.CreateCertificate(rand.Reader, &liteRoot, &liteRoot, liteRootKey.Public(), liteRootKey)
-	must(err)
+	liteRootDER := selfSign(&liteRoot, liteRootKey)
 	must(os.WriteFile(filepath.Join(directory, "lite-root.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: liteRootDER}), 0600))
 	leaf := func(name string, expiry time.Time, usages []x509.ExtKeyUsage, uri string, issuer crypto.Signer, parent *x509.Certificate, signature x509.SignatureAlgorithm) (tls.Certificate, []byte, []byte) {
 		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -97,6 +115,8 @@ func main() {
 			template.URIs = nil
 		case "lan-device-future":
 			template.NotBefore = time.Now().Add(time.Minute)
+		case "lan-clock-future":
+			template.NotBefore = time.Now().Add(-5 * time.Minute)
 		}
 		der, err := x509.CreateCertificate(rand.Reader, template, parent, key.Public(), issuer)
 		must(err)
@@ -106,13 +126,14 @@ func main() {
 		return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, raw, certPEM
 	}
 	tenant := "spiffe://wendy.sh/tenant/2558fd76-afc7-466e-9613-6b715296a526/"
-	_, keyDER, serverPEM := leaf("device", time.Now().Add(time.Hour), []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, tenant+"device/00000000-0000-4000-8000-000000000004", rootKey, root, 0)
+	_, keyDER, serverPEM := leaf("device", time.Now().Add(time.Hour), []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}, tenant+"device/00000000-0000-4000-8000-000000000004", rootKey, root, 0)
 	must(os.WriteFile(filepath.Join(directory, "key.der"), keyDER, 0600))
 	must(os.WriteFile(filepath.Join(directory, "server.pem"), serverPEM, 0600))
-	cases := []string{"valid", "wrong-tenant", "wrong-role", "wrong-eku", "expired", "untrusted", "no-client", "tls12", "truncate", "extra", "intermediate", "intermediate-key-usage", "intermediate-not-ca", "intermediate-path-length", "intermediate-expired", "intermediate-sha1", "relay-valid", "relay-operator-expiry", "relay-device-expiry", "relay-wrong-key", "relay-old", "relay-wlg2", "relay-truncated", "relay-expired", "relay-long-presentation", "relay-device-client",
+	cases := []string{"valid", "wrong-tenant", "wrong-role", "wrong-eku", "expired", "untrusted", "no-client", "tls12", "truncate", "extra", "intermediate", "intermediate-key-usage", "intermediate-not-ca", "intermediate-path-length", "intermediate-expired", "intermediate-sha1", "relay-valid", "relay-operator-expiry", "relay-device-expiry", "relay-wrong-key", "relay-old", "relay-wlg2", "relay-truncated", "relay-expired", "relay-issued-ahead", "relay-issued-future", "relay-long-presentation", "relay-device-client",
 		"lan-operator", "lan-lite-marked-operator", "lan-lite-marked-operator-extra-eku", "lan-device", "lan-device-wrong-tenant", "lan-device-wrong-eku", "lan-device-missing-eku",
 		"lan-device-ca", "lan-device-duplicate-uri", "lan-device-extra-uri", "lan-device-missing-uri",
 		"lan-device-expired", "lan-device-future", "lan-device-untrusted", "lan-device-tampered", "lan-no-client",
+		"lan-clock-valid", "lan-clock-expired", "lan-clock-future",
 		"lite-valid", "lite-wrong-role", "lite-wrong-tenant", "lite-unmarked", "lite-extra-eku", "lite-untrusted", "lite-primary-operator", "lite-lan-device",
 		"stream-valid", "stream-lite-marked-operator", "stream-lite-marked-operator-extra-eku", "stream-wrong-tenant", "stream-device", "stream-no-client", "stream-expired", "stream-untrusted", "stream-tls12", "stream-timeout",
 		// LAN and BLE also trust the pinned Lite Operator Authority. Its chain
@@ -122,11 +143,12 @@ func main() {
 		"lan-pinned-root-lite-marked", "stream-pinned-lite-operator", "stream-pinned-lite-unmarked"}
 	if os.Getenv("WENDY_TLS_OWNED_ONLY") != "" { cases = nil }
 	for _, name := range cases {
+		lanClock := strings.HasPrefix(name, "lan-clock-")
 		expiry := time.Now().Add(time.Hour)
 		usages := []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}
 		uri := tenant + "operator/11111111-1111-4111-8111-111111111111"
 		issuer := rootKey
-		if strings.HasPrefix(name, "lan-device") || name == "relay-device-client" || name == "lan-pinned-device" || name == "lan-pinned-lite-device" {
+		if strings.HasPrefix(name, "lan-device") || lanClock || name == "relay-device-client" || name == "lan-pinned-device" || name == "lan-pinned-lite-device" {
 			uri = tenant + "device/consumer-agent"
 		}
 		parent := root
@@ -164,6 +186,8 @@ func main() {
 			expiry = time.Now().Add(90 * time.Second)
 		case "expired", "lan-device-expired", "stream-expired":
 			expiry = time.Now().Add(-time.Minute)
+		case "lan-clock-expired":
+			expiry = time.Now().Add(5 * time.Minute)
 		case "wrong-tenant", "lan-device-wrong-tenant", "lite-wrong-tenant", "stream-wrong-tenant", "lan-pinned-lite-wrong-tenant":
 			uri = strings.Replace(uri, "2558fd76", "3558fd76", 1)
 		case "wrong-role", "lite-wrong-role", "lite-lan-device", "stream-device":
@@ -194,7 +218,7 @@ func main() {
 				mode = "valid"
 			}
 		}
-		if name == "lan-device" {
+		if name == "lan-device" || name == "lan-clock-valid" {
 			mode = "valid-device"
 		}
 		if name == "lan-operator" {
@@ -211,7 +235,9 @@ func main() {
 		}
 		args := []string{filepath.Join(directory, "key.der"), filepath.Join(directory, "server.pem"), filepath.Join(directory, "root.pem"), mode}
 		var grant []byte
-		if strings.HasPrefix(name, "lan-") {
+		if lanClock {
+			args[3] = name
+		} else if strings.HasPrefix(name, "lan-") {
 			args[3] = "lan-" + mode
 		}
 		if strings.HasPrefix(name, "lite-") {
@@ -230,7 +256,7 @@ func main() {
 		relay := strings.HasPrefix(name, "relay-") && name != "relay-device-client"
 		if relay {
 			mode = "relay-reject"
-			if name == "relay-valid" || name == "relay-operator-expiry" || name == "relay-device-expiry" {
+			if name == "relay-valid" || name == "relay-operator-expiry" || name == "relay-device-expiry" || name == "relay-issued-ahead" {
 				mode = "relay"
 			}
 			args[3] = mode
@@ -239,6 +265,13 @@ func main() {
 			issued := time.Now().Unix()
 			if name == "relay-expired" {
 				issued -= 120
+			}
+			// The device tolerates a clock up to 60 seconds behind the issuer's.
+			if name == "relay-issued-ahead" {
+				issued += 30
+			}
+			if name == "relay-issued-future" {
+				issued += 65
 			}
 			presentBy := issued + 60
 			if name == "relay-long-presentation" {
@@ -300,7 +333,7 @@ func main() {
 			if name == "relay-device-expiry" {
 				deviceExpiry = time.Now().Add(120 * time.Second).Unix()
 			}
-			sessionExpiry := min(issued+1800, expiry.Unix(), deviceExpiry)
+			sessionExpiry := min(issued+1800, time.Now().Unix()+1800, expiry.Unix(), deviceExpiry)
 			args = append(args, trustPath, fmt.Sprint(deviceExpiry), fmt.Sprint(sessionExpiry))
 			if name == "relay-truncated" {
 				grant = grant[:len(grant)-1]
@@ -472,6 +505,12 @@ func main() {
 	exercisePinnedLiteStream(directory, profile, pool, liteOperator, "pinned-lite-operator", true)
 	unmarked, _, _ := leaf("pinned-lite-unmarked operator", time.Now().Add(time.Hour), []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, tenant+"operator/11111111-1111-4111-8111-111111111111", liteRootKey, &liteRoot, 0)
 	exercisePinnedLiteStream(directory, profile, pool, unmarked, "pinned-lite-unmarked", false)
+	// The variant that pre-trims the source would strip the Lite CA itself.
+	if os.Getenv("WENDY_TLS_OWNED_STREAM") != "" && os.Getenv("WENDY_TLS_SOURCE_ROOT_OMITTED") == "" && profile == "p256" {
+		for _, pin := range []string{"issued", "twin"} {
+			exerciseLiteDeviceTrim(directory, rootPEM, operator, pin)
+		}
+	}
 	if os.Getenv("WENDY_TLS_OWNED_ONLY") != "" { return }
 	if profile == "mldsa65" {
 		must(os.WriteFile(filepath.Join(directory, "operator-key.der"), operatorKey, 0600))
@@ -744,6 +783,79 @@ func exerciseLargeServerStream(directory, profile string, roots *x509.CertPool, 
 	fmt.Printf("PASS %s server-stream-short-writes chain_bytes=%d certificates=%d\n", profile, chainBytes, chainLength)
 }
 
+// A board whose chain is leaf + the issued Lite Device CA (X-Wendy-Lite-Anchor)
+// and whose trust pins that CA, as the issued form itself or as the twin with
+// the same key and subject. On the owned LAN stream path only the trim decides
+// what is presented: the operator, which pins the Lite Device CA too, must
+// receive the leaf alone.
+func exerciseLiteDeviceTrim(directory string, rootPEM []byte, operator tls.Certificate, pin string) {
+	const tenant = "2558fd76-afc7-466e-9613-6b715296a526"
+	newKey := func() *ecdsa.PrivateKey {
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		must(err)
+		return key
+	}
+	liteKey, parentKey, leafKey := newKey(), newKey(), newKey()
+	ca := &x509.Certificate{SerialNumber: big.NewInt(40), Subject: pkix.Name{CommonName: tenant + " Lite Device CA"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true,
+		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign, MaxPathLenZero: true, SignatureAlgorithm: x509.ECDSAWithSHA256}
+	parent := &x509.Certificate{Subject: pkix.Name{CommonName: tenant + " Lite Parent CA"}, SubjectKeyId: []byte{1, 2, 3, 4}}
+	issuedDER, err := x509.CreateCertificate(rand.Reader, ca, parent, liteKey.Public(), parentKey)
+	must(err)
+	pinDER := issuedDER
+	if pin == "twin" {
+		pinDER, err = x509.CreateCertificate(rand.Reader, ca, ca, liteKey.Public(), liteKey)
+		must(err)
+	}
+	issued, err := x509.ParseCertificate(issuedDER)
+	must(err)
+	uri, err := url.Parse("spiffe://wendy.sh/tenant/" + tenant + "/device/00000000-0000-4000-8000-000000000004")
+	must(err)
+	leafDER, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{SerialNumber: big.NewInt(41),
+		Subject: pkix.Name{CommonName: "Lite device"}, NotBefore: ca.NotBefore, NotAfter: ca.NotAfter,
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
+		DNSNames: []string{"localhost"}, URIs: []*url.URL{uri}, SignatureAlgorithm: x509.ECDSAWithSHA256}, issued, leafKey.Public(), liteKey)
+	must(err)
+	keyDER, err := x509.MarshalPKCS8PrivateKey(leafKey)
+	must(err)
+	encode := func(der []byte) []byte { return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}) }
+	paths := map[string][]byte{"lite-trim-key.der": keyDER, "lite-trim-chain.pem": append(encode(leafDER), encode(issuedDER)...),
+		"lite-trim-roots.pem": append(append([]byte{}, rootPEM...), encode(pinDER)...)}
+	for name, data := range paths {
+		must(os.WriteFile(filepath.Join(directory, name), data, 0600))
+	}
+	command := exec.Command(os.Args[1], filepath.Join(directory, "lite-trim-key.der"), filepath.Join(directory, "lite-trim-chain.pem"), filepath.Join(directory, "lite-trim-roots.pem"), "stream-valid")
+	command.Env = append(os.Environ(), "WENDY_TLS_LITE_TRIM=1")
+	command.Stderr = os.Stderr
+	stdout, err := command.StdoutPipe()
+	must(err)
+	must(command.Start())
+	defer command.Process.Kill()
+	line, err := bufio.NewReader(stdout).ReadString('\n')
+	must(err)
+	raw, err := net.DialTimeout("tcp", "127.0.0.1:"+strings.TrimSpace(line), 3*time.Second)
+	must(err)
+	defer raw.Close()
+	must(raw.SetDeadline(time.Now().Add(4 * time.Second)))
+	pins := x509.NewCertPool()
+	pinned, err := x509.ParseCertificate(pinDER)
+	must(err)
+	pins.AddCert(pinned)
+	client := tls.Client(raw, &tls.Config{MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13,
+		RootCAs: pins, ServerName: "localhost", Certificates: []tls.Certificate{operator}})
+	must(client.Handshake())
+	if state := client.ConnectionState(); len(state.PeerCertificates) != 1 || len(state.VerifiedChains) == 0 {
+		panic(fmt.Sprintf("%s Lite pin: board presented %d certificates, want only its leaf", pin, len(state.PeerCertificates)))
+	}
+	_, err = client.Write([]byte("hello"))
+	must(err)
+	var reply [5]byte
+	_, err = io.ReadFull(client, reply[:])
+	must(err)
+	must(command.Wait())
+	fmt.Printf("PASS p256 lite-device-trim-%s-pin\n", pin)
+}
+
 // The same large-chain stream server, also on the owned DER path when
 // WENDY_TLS_OWNED_STREAM is set, with the pinned Lite Operator Authority.
 func exercisePinnedLiteStream(directory, profile string, roots *x509.CertPool, operator tls.Certificate, name string, valid bool) {
@@ -794,12 +906,19 @@ func exerciseEnrollmentHTTP(directory string, broker tls.Certificate, deviceRoot
 	const headerName = "X-Wendy-Lite-Operator-Authority"
 	const authority = "dGVzdC1saXRlLWF1dGhvcml0eQ=="
 	for _, tc := range []struct {
-		name, header, expected                      string
+		name, header, expected, est                 string
 		renew, reject, truncate, untrusted, chunked bool
 		status, body                                int
 	}{
 		{name: "fragmented mixed-case header", header: "x-WeNdY-LiTe-OpErAtOr-AuThOrItY: " + authority + "\r\n", expected: authority},
 		{name: "renewal header", header: headerName + ": " + authority + "\r\n", expected: authority, renew: true},
+		// The X-Wendy-Lite-Anchor ack is informational; any value keeps the authority.
+		{name: "issued anchor ack", header: "X-Wendy-Lite-Anchor: issued\r\n" + headerName + ": " + authority + "\r\n", expected: authority},
+		{name: "renewal anchor ack", header: headerName + ": " + authority + "\r\nx-wendy-lite-anchor: issued\r\n", expected: authority, renew: true},
+		{name: "unknown anchor ack", header: "X-Wendy-Lite-Anchor: " + strings.Repeat("issued", 20) + "\r\n" + headerName + ": " + authority + "\r\n", expected: authority},
+		// EST requests: only the Lite cacerts request carries the selector.
+		{name: "Lite EST selector", est: "lite", status: 404, reject: true},
+		{name: "regular EST selector", est: "regular", status: 404, reject: true},
 		{name: "missing header"},
 		{name: "maximum header", header: headerName + ": " + strings.Repeat("A", 4096) + "\r\n", expected: strings.Repeat("A", 4096)},
 		{name: "oversized header", header: headerName + ": " + strings.Repeat("A", 4097) + "\r\n", reject: true},
@@ -830,6 +949,9 @@ func exerciseEnrollmentHTTP(directory string, broker tls.Certificate, deviceRoot
 		}
 		if tc.reject {
 			mode = "http-reject"
+		}
+		if tc.est != "" {
+			mode = "http-est-" + tc.est
 		}
 		if tc.expected != "" {
 			expectedPath = filepath.Join(directory, "expected-header")
@@ -864,10 +986,18 @@ func exerciseEnrollmentHTTP(directory string, broker tls.Certificate, deviceRoot
 			body, err := io.ReadAll(request.Body)
 			must(err)
 			request.Body.Close()
-			if request.Method != "POST" || string(body) != "{}" {
+			selector := request.Header.Values("X-Wendy-Lite-Anchor")
+			if tc.est != "" {
+				if request.Method != "GET" || len(body) != 0 || (tc.est == "lite") != (len(selector) == 1 && selector[0] == "issued") ||
+					(tc.est == "regular" && len(selector) != 0) {
+					panic(fmt.Sprintf("unexpected %s EST request: %s %v", tc.est, request.Method, selector))
+				}
+			} else if request.Method != "POST" || string(body) != "{}" {
 				panic("unexpected enrollment HTTP request")
+			} else if len(selector) != 1 || selector[0] != "issued" {
+				panic(fmt.Sprintf("enrollment request without the Lite anchor selector: %v", selector))
 			}
-			if !tc.renew && request.Header.Get("Authorization") != "Bearer test-token" {
+			if tc.est == "" && !tc.renew && request.Header.Get("Authorization") != "Bearer test-token" {
 				panic("missing enrollment token")
 			}
 			if tc.renew && request.Header.Get("Authorization") != "" {

@@ -1,5 +1,9 @@
 #include "wendy_usj_rom_print.h"
 
+#include <stddef.h>
+
+#include "esp_rom_serial_output.h"
+#include "esp_rom_sys.h"
 #include "sdkconfig.h"
 
 #if CONFIG_IDF_TARGET_ESP32S3
@@ -8,7 +12,6 @@
 #include <stdint.h>
 
 #include "esp_log.h"
-#include "esp_rom_serial_output.h"
 #include "rom/ets_sys.h"
 
 /*
@@ -76,7 +79,17 @@ void wendy_usj_rom_print_report(void)
 
 #else // !CONFIG_IDF_TARGET_ESP32S3
 
-void wendy_usj_rom_print_usb_disable(void) {}
+void wendy_usj_rom_print_usb_disable(void)
+{
+#if CONFIG_IDF_TARGET_ESP32C5 || CONFIG_IDF_TARGET_ESP32C6 || CONFIG_IDF_TARGET_ESP32C61 || \
+    CONFIG_IDF_TARGET_ESP32P4 || CONFIG_IDF_TARGET_ESP32S31
+    /* The ROM's USB mirror is a secondary putc callback. Selecting UART0
+     * only changes the primary route and leaves that callback installed. */
+    esp_rom_install_channel_putc(2, NULL);
+    esp_rom_output_set_as_console(0);
+#endif
+}
+
 void wendy_usj_rom_print_report(void) {}
 
 #endif

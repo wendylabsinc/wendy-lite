@@ -65,6 +65,10 @@ VALUES_FILE = "values file"
 COMMAND_LINE = "command line"
 # Kconfig option (components/wendy_core/Kconfig) with the input values.
 BUILD_PROFILE = "CONFIG_WENDY_BUILD_PROFILE"
+# The board attribute, and the Kconfig option (components/wendy_core/Kconfig)
+# with its value: the board that get_device_info reports.
+BOARD = "board"
+BOARD_OPTION = "CONFIG_WENDY_BOARD"
 
 _SIZE_UNITS = {"KiB": 1024, "MiB": 1024 ** 2, "GiB": 1024 ** 3}
 _SIZE_RE = re.compile(r"^\s*(\d+)\s*(KiB|MiB|GiB)?\s*$")
@@ -766,6 +770,18 @@ def build_profile_line(text: str) -> str:
     The text is one line (build_profile()); kconfig_string_line() escapes it.
     """
     return kconfig_string_line(BUILD_PROFILE, text)
+
+
+def board_line(values: dict[str, Any]) -> str:
+    """Return the sdkconfig line that gives the board to BOARD_OPTION.
+
+    values are the solved values. The text is the board value, for example
+    "seeed_xiao" or "custom", or "" when the board is undefined (for example
+    chip and flash_size given without board) or the model has no board
+    attribute. The Wendy CLI (WendyOS litebuild BoardLine) writes the same line.
+    """
+    value = values.get(BOARD)
+    return kconfig_string_line(BOARD_OPTION, "" if value is None else str(value))
 
 
 # --- Graph and solver ------------------------------------------------------

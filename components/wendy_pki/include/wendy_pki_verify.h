@@ -6,7 +6,9 @@
 #include <time.h>
 #include "wendy_peer_role.h"
 #define WENDY_LITE_AUTHORITY_HEADER_MAX 4096
-/* Decode the authenticated enrollment header into one self-signed P-256 CA.
+/* Decode the authenticated enrollment header into one P-256 CA with pathLen 0,
+ * signed ECDSA-SHA256: the self-signed twin or the CA issued by the tenant's
+ * Lite parent (X-Wendy-Lite-Anchor: issued), whose signature cannot be checked.
  * This establishes only the Lite operator pin, never device/TSA/HTTPS trust.
  * On success the caller owns size bytes of DER and releases them with free(). */
 int wendy_pki_lite_authority_from_header(const char *header, uint8_t **der, size_t *size);

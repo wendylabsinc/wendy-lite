@@ -5,6 +5,8 @@
 #define WENDY_LITE_KEY_BYTES 65
 #define WENDY_LITE_GRANT_FIXED 293
 #define WENDY_LITE_GRANT_MAX (WENDY_LITE_GRANT_FIXED + 128)
+/* How far issued_at may be ahead of the device clock (lite-relay-v1 skew). */
+#define WENDY_LITE_GRANT_CLOCK_SKEW 60
 struct wendy_lite_key {
     uint8_t id_size;
     uint8_t id[128];
@@ -24,7 +26,8 @@ int wendy_lite_verify_grant(const uint8_t *record, size_t size,
     time_t now, uint64_t *session_expires);
 /* A grant's expiry bounds presentation only. On success session_expires is
  * issued_at + 1800; the caller must cap it by both authenticated certificate
- * expiries. Output is unchanged on failure. */
+ * expiries and by now + 1800, as issued_at may be ahead of now. Output is
+ * unchanged on failure. */
 /* Only used after the TLS verifier has accepted the certificate's role and tenant. */
 int wendy_lite_peer_hash(const uint8_t *der, size_t size, uint8_t hash[32]);
 int wendy_lite_peer_spki_hash(const uint8_t *der, size_t size, uint8_t hash[32]);

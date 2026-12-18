@@ -82,6 +82,9 @@ function(wendy_patch_mbedtls source)
     get_filename_component(source "${source}" ABSOLUTE)
     set(destination "${CMAKE_BINARY_DIR}/wendy_patched/mbedtls")
     get_filename_component(component_dir "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/.." ABSOLUTE)
+    if(ESP_PLATFORM)
+        idf_build_get_property(idf_path IDF_PATH)
+    endif()
     wendy_prepare_patched_tree("${source}" "${destination}"
         "${component_dir}/patches/esp-pqc-mbedtls4-private-headers.patch"
         "${component_dir}/patches/esp-pqc-mbedtls-tls13-certificate-fragmentation.patch"
@@ -120,7 +123,7 @@ function(wendy_patch_mbedtls source)
             # the override's library targets. Those headers have no PQC key
             # fields and must not precede the patched library's headers.
             wendy_redirect_dependency_target(${target}
-                "$ENV{IDF_PATH}/components/mbedtls/mbedtls" "${destination}")
+                "${idf_path}/components/mbedtls/mbedtls" "${destination}")
         endif()
         if(TARGET ${target} AND (NOT ESP_PLATFORM OR CONFIG_MBEDTLS_SSL_TLS1_3_SIG_MLDSA65))
             # The inline key buffer layout must match in every consumer.

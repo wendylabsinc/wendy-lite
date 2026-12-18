@@ -10,7 +10,8 @@ example:
 It solves the master configuration (master_config.yaml) and writes
 sdkconfig.defaults.wendy with the same code as solve.py. The file also
 contains CONFIG_WENDY_BUILD_PROFILE, the input values as single-line JSON
-(see solve.py), and CONFIG_WENDY_VERSION, the version of the source from git (see
+(see solve.py), CONFIG_WENDY_BOARD, the board value (see solve.py), and
+CONFIG_WENDY_VERSION, the version of the source from git (see
 tools/configurator/wendy_version.py). solve.py does not write
 CONFIG_WENDY_VERSION. Then configure.py runs, in the repository root:
 
@@ -25,7 +26,7 @@ replaces the firmware on the device, so it is built with the configuration of
 the firmware. This is what the Wendy CLI (wendy run) does before it builds
 the app, without the device:
 
-    cd native_apps/blink-rgb
+    cd native_apps/blink-led
     ../../tools/configure.py --app board=esp32c6_devkit_c_1_n8 app_type=native
     idf.py gen_project_binary
 

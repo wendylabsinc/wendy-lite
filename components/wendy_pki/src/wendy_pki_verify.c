@@ -438,6 +438,17 @@ static bool lite_device_name(const mbedtls_x509_name *name, const char *tenant)
     return false;
 }
 
+/* Any tenant's Lite Device CA name, for a certificate already pinned locally. */
+static bool any_lite_device_name(const mbedtls_x509_name *name)
+{
+    for (; name; name = name->next)
+        if (!MBEDTLS_OID_CMP(MBEDTLS_OID_AT_CN, &name->oid) &&
+            name->val.len == 36 + sizeof " Lite Device CA" - 1 &&
+            !memcmp(name->val.p + 36, " Lite Device CA", sizeof " Lite Device CA" - 1))
+            return true;
+    return false;
+}
+
 bool pki_lite_device_ca(const mbedtls_x509_crt *crt, const char *tenant)
 {
     return crt->MBEDTLS_PRIVATE(ca_istrue) && lite_device_name(&crt->subject, tenant);
@@ -454,6 +465,25 @@ bool pki_classical_lite_issuer(const mbedtls_x509_crt *crt, const char *tenant)
 {
     return pki_lite_device_ca(crt, tenant) &&
            crt->MBEDTLS_PRIVATE(max_pathlen) == 1 && p256_certificate_key(crt);
+}
+
+static bool issued_lite_anchor(const mbedtls_x509_crt *crt)
+{
+    return crt->MBEDTLS_PRIVATE(ca_istrue) && crt->MBEDTLS_PRIVATE(max_pathlen) == 1 &&
+           crt->MBEDTLS_PRIVATE(sig_pk) == MBEDTLS_PK_SIGALG_ECDSA &&
+           crt->MBEDTLS_PRIVATE(sig_md) == MBEDTLS_MD_SHA256 && p256_certificate_key(crt) &&
+           !pki_certificate_self_issued(crt);
+}
+
+bool pki_lite_device_anchor(const mbedtls_x509_crt *crt, const char *tenant)
+{
+    return tenant && pki_lite_device_ca(crt, tenant) &&
+           (pki_certificate_self_issued(crt) || issued_lite_anchor(crt));
+}
+
+bool pki_issued_lite_device_ca(const mbedtls_x509_crt *crt)
+{
+    return issued_lite_anchor(crt) && any_lite_device_name(&crt->subject);
 }
 
 bool pki_classical_lite_leaf(const mbedtls_x509_crt *crt, const char *tenant)

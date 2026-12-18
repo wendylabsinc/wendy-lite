@@ -3,6 +3,7 @@
 
 /* Shared bounded response parsing for the two authenticated HTTPS backends. */
 #define LITE_AUTHORITY_HEADER "x-wendy-lite-operator-authority"
+#define LITE_ANCHOR_HEADER "x-wendy-lite-anchor"
 struct response_chunk {
     struct response_chunk *next;
     size_t used;
@@ -15,10 +16,17 @@ struct response {
     bool complete, capture_lite_authority, headers_complete;
     char field[sizeof LITE_AUTHORITY_HEADER];
     size_t field_size;
-    bool in_value, authority_value, authority_seen;
+    bool in_value, authority_value, authority_seen, anchor_value;
     char *lite_authority;
     size_t lite_authority_size;
+    char anchor[sizeof "issued"]; /* Ack of X-Wendy-Lite-Anchor; not NUL-terminated. */
+    size_t anchor_size;
 };
+
+static bool lite_anchor_issued(const struct response *r)
+{
+    return r->anchor_size == sizeof r->anchor - 1 && !memcmp(r->anchor, "issued", sizeof r->anchor - 1);
+}
 
 static bool authority_field(const struct response *r)
 {
@@ -38,7 +46,7 @@ static int on_header_field(http_parser *p, const char *bytes, size_t size)
     if (r->in_value) {
         if (finish_header(r)) return -1;
         r->field_size = 0;
-        r->in_value = r->authority_value = false;
+        r->in_value = r->authority_value = r->anchor_value = false;
     }
     /* Keep only enough of an unrelated field to rule out an exact match. */
     for (size_t i = 0; i < size && r->field_size < sizeof r->field; ++i) {
@@ -55,12 +63,24 @@ static int on_header_value(http_parser *p, const char *bytes, size_t size)
     if (!r->in_value) {
         r->in_value = true;
         r->authority_value = authority_field(r);
+        r->anchor_value = r->field_size == sizeof LITE_ANCHOR_HEADER - 1 &&
+            !memcmp(r->field, LITE_ANCHOR_HEADER, sizeof LITE_ANCHOR_HEADER - 1);
         if (r->authority_value) {
             if (r->authority_seen || r->headers_complete) return -1;
             r->authority_seen = true;
             r->lite_authority = calloc(1, WENDY_LITE_AUTHORITY_HEADER_MAX + 1);
             if (!r->lite_authority) return -1;
         }
+    }
+    if (r->anchor_value) {
+        /* Informational: anything but exactly "issued" reads as no ack. */
+        if (size > sizeof r->anchor - r->anchor_size) {
+            r->anchor_size = sizeof r->anchor;
+        } else {
+            memcpy(r->anchor + r->anchor_size, bytes, size);
+            r->anchor_size += size;
+        }
+        return 0;
     }
     if (!r->authority_value) return 0;
     if (size > WENDY_LITE_AUTHORITY_HEADER_MAX - r->lite_authority_size) return -1;
