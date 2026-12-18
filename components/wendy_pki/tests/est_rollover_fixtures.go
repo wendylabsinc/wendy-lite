@@ -102,10 +102,15 @@ func main() {
 	liteKey := ecKey()
 	liteName := tenant + " Lite Device CA"
 	lite := makeCert(liteName, liteKey, &newParent, 0)
-	twin := makeCert(liteName, liteKey, nil, 0)
+	// The board's own Lite Device CA as pki-core issues it, under a P-256
+	// Lite parent the board never receives, and its refused self-signed form.
+	liteParent := makeCert(tenant+" Lite Parent CA", ecKey(), nil, 1)
+	issued := makeCert(liteName, liteKey, &liteParent, 0)
+	selfSigned := makeCert(liteName, liteKey, nil, 0)
 	liteOp := makeCert("Unrelated Lite CA", ecKey(), nil, 0)
-	put("lite-twin.der", twin.Raw)
-	put("wrong-twin.der", liteOp.Raw)
+	put("lite-issued.der", issued.Raw)
+	put("lite-self-signed.der", selfSigned.Raw)
+	put("wrong-lite.der", liteOp.Raw)
 	cms("lite.cms.b64", customer, lite, newParent)
 	cms("overlap.cms.b64", oldDev, newOp, platform, newParent, wrong, oldOp, customer, newDev, oldParent)
 	cms("cutover.cms.b64", newOp, customer, newDev, newParent, platform)

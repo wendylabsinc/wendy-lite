@@ -11,11 +11,14 @@
 #include "wendy_pki_mesh.h"
 #include "wendy_pki_operator.h"
 #include "wendy_peer_identity.h"
+#include "esp_log.h"
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <mbedtls/x509_crt.h>
+#include <mbedtls/md.h>
 #include <mbedtls/pk.h>
 #include <mbedtls/oid.h>
 #include <mbedtls/platform.h>
@@ -146,6 +149,9 @@ static int verify_roots_direct(const uint8_t *data, size_t size)
         int parsed = mbedtls_x509_crt_parse_der_nocopy(&cert, der, bytes);
         int valid = !parsed && cert.MBEDTLS_PRIVATE(ca_istrue) && !cert.next &&
                     !wendy_pki_certificate_policy(&cert, true);
+        if (!parsed && pki_self_signed_lite_ca(&cert))
+            ESP_LOGE("wendy_pki", "device CA bundle holds a self-signed Lite CA, which this "
+                     "firmware no longer trusts: re-enroll over USB with the issued Lite Device CA");
         mbedtls_x509_crt_free(&cert);
         if (parsed == MBEDTLS_ERR_X509_ALLOC_FAILED)
             result = WENDY_PKI_VERIFY_RETRY;
@@ -330,6 +336,9 @@ int wendy_pki_certificate_policy(const mbedtls_x509_crt *cert, bool trust_anchor
     } else {
         return -1;
     }
+    /* Anchor or path element: a Lite CA is trusted only as issued by the
+     * tenant's Lite parent, never self-signed. */
+    if (pki_self_signed_lite_ca(cert)) return -1;
     if (trust_anchor) return 0;
 
     der input = {cert->raw.p, cert->raw.p, cert->raw.len, cert->raw.len, 0};
@@ -438,15 +447,49 @@ static bool lite_device_name(const mbedtls_x509_name *name, const char *tenant)
     return false;
 }
 
-/* Any tenant's Lite Device CA name, for a certificate already pinned locally. */
-static bool any_lite_device_name(const mbedtls_x509_name *name)
+/* Any tenant's Lite CA name with this suffix, ignoring case as mbedTLS does
+ * when it matches an issuer to a subject. */
+static bool any_lite_name(const mbedtls_x509_name *name, const char *suffix)
 {
+    size_t size = strlen(suffix);
     for (; name; name = name->next)
-        if (!MBEDTLS_OID_CMP(MBEDTLS_OID_AT_CN, &name->oid) &&
-            name->val.len == 36 + sizeof " Lite Device CA" - 1 &&
-            !memcmp(name->val.p + 36, " Lite Device CA", sizeof " Lite Device CA" - 1))
+        if (!MBEDTLS_OID_CMP(MBEDTLS_OID_AT_CN, &name->oid) && name->val.len == 36 + size &&
+            !strncasecmp((const char *)name->val.p + 36, suffix, size))
             return true;
     return false;
+}
+
+/* Self-issued by its bytes, or signed by its own key whatever its issuer
+ * name says (another string type or case would still match in mbedTLS). */
+bool pki_certificate_self_signed(const mbedtls_x509_crt *crt)
+{
+    if (pki_certificate_self_issued(crt))
+        return true;
+    const uint8_t *input = crt->tbs.p;
+    size_t size = crt->tbs.len;
+    uint8_t digest[MBEDTLS_MD_MAX_SIZE];
+    bool pure = crt->MBEDTLS_PRIVATE(sig_pk) == MBEDTLS_PK_SIGALG_MLDSA65;
+#if defined(MBEDTLS_X509_MLDSA87)
+    pure = pure || crt->MBEDTLS_PRIVATE(sig_pk) == MBEDTLS_PK_SIGALG_MLDSA87;
+#endif
+    if (!pure) {
+        const mbedtls_md_info_t *md = mbedtls_md_info_from_type(crt->MBEDTLS_PRIVATE(sig_md));
+        if (!md || mbedtls_md(md, input, size, digest))
+            return false;
+        input = digest;
+        size = mbedtls_md_get_size(md);
+    }
+    return !mbedtls_pk_verify_ext(crt->MBEDTLS_PRIVATE(sig_pk), (mbedtls_pk_context *)&crt->pk,
+                                  crt->MBEDTLS_PRIVATE(sig_md), input, size,
+                                  crt->MBEDTLS_PRIVATE(sig).p, crt->MBEDTLS_PRIVATE(sig).len);
+}
+
+bool pki_self_signed_lite_ca(const mbedtls_x509_crt *crt)
+{
+    return crt->MBEDTLS_PRIVATE(ca_istrue) &&
+           (any_lite_name(&crt->subject, " Lite Device CA") ||
+            any_lite_name(&crt->subject, " Lite Operator CA")) &&
+           pki_certificate_self_signed(crt);
 }
 
 bool pki_lite_device_ca(const mbedtls_x509_crt *crt, const char *tenant)
@@ -472,18 +515,19 @@ static bool issued_lite_anchor(const mbedtls_x509_crt *crt)
     return crt->MBEDTLS_PRIVATE(ca_istrue) && crt->MBEDTLS_PRIVATE(max_pathlen) == 1 &&
            crt->MBEDTLS_PRIVATE(sig_pk) == MBEDTLS_PK_SIGALG_ECDSA &&
            crt->MBEDTLS_PRIVATE(sig_md) == MBEDTLS_MD_SHA256 && p256_certificate_key(crt) &&
+           /* Local roots already passed the certificate policy, which also
+            * refuses a self-signed Lite CA by its signature. */
            !pki_certificate_self_issued(crt);
 }
 
 bool pki_lite_device_anchor(const mbedtls_x509_crt *crt, const char *tenant)
 {
-    return tenant && pki_lite_device_ca(crt, tenant) &&
-           (pki_certificate_self_issued(crt) || issued_lite_anchor(crt));
+    return tenant && pki_lite_device_ca(crt, tenant) && issued_lite_anchor(crt);
 }
 
 bool pki_issued_lite_device_ca(const mbedtls_x509_crt *crt)
 {
-    return issued_lite_anchor(crt) && any_lite_device_name(&crt->subject);
+    return issued_lite_anchor(crt) && any_lite_name(&crt->subject, " Lite Device CA");
 }
 
 bool pki_classical_lite_leaf(const mbedtls_x509_crt *crt, const char *tenant)
@@ -700,7 +744,9 @@ static void est_order(void *context)
         goto done;
     if (job->own) {
         own = parse_cert_borrowed(job->own->der, job->own->size);
-        if (!own || !same_name(&parsed[leaf]->pk_raw, &own->pk_raw) ||
+        /* A self-signed own Lite Device CA never enters the snapshot. */
+        if (!own || pki_certificate_self_signed(own) ||
+            !same_name(&parsed[leaf]->pk_raw, &own->pk_raw) ||
             !same_name(&parsed[leaf]->subject_raw, &own->subject_raw))
             goto done;
     }

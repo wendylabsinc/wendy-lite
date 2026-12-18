@@ -8,12 +8,27 @@
 #include <mbedtls/oid.h>
 #include <mbedtls/pk.h>
 #include "wendy_pki_crypto.h"
+#include "wendy_pki_parsed_identity.h"
 #include <mbedtls/x509_crt.h>
 
 static int p256(const mbedtls_x509_crt *cert)
 {
     return mbedtls_pk_get_key_type(&cert->pk) == PSA_KEY_TYPE_ECC_PUBLIC_KEY(PSA_ECC_FAMILY_SECP_R1) &&
            mbedtls_pk_get_bitlen(&cert->pk) == 256;
+}
+
+/* The Lite Operator CA as pki-core issues it under the tenant's Lite parent.
+ * That parent never reaches the board, so the CA is trusted only as a pin
+ * from an authenticated enrollment response. A self-signed form is refused. */
+static bool authority_profile(const mbedtls_x509_crt *cert, size_t size)
+{
+    return cert->raw.len == size && !cert->next && p256(cert) &&
+           cert->MBEDTLS_PRIVATE(ca_istrue) &&
+           cert->MBEDTLS_PRIVATE(max_pathlen) == 1 && /* RFC 5280 pathLen = 0. */
+           (cert->MBEDTLS_PRIVATE(key_usage) & MBEDTLS_X509_KU_KEY_CERT_SIGN) &&
+           cert->MBEDTLS_PRIVATE(sig_md) == MBEDTLS_MD_SHA256 &&
+           cert->MBEDTLS_PRIVATE(sig_pk) == MBEDTLS_PK_SIGALG_ECDSA &&
+           !pki_certificate_self_signed(cert);
 }
 
 int wendy_pki_lite_authority_from_header(const char *header, uint8_t **out, size_t *out_size)
@@ -32,29 +47,12 @@ int wendy_pki_lite_authority_from_header(const char *header, uint8_t **out, size
     mbedtls_x509_crt_init(&cert);
     int result = -1;
     size_t der_size = 0, encoded_size = 0;
-    uint8_t hash[32];
     if (!der || !encoded ||
         mbedtls_base64_decode(der, size, &der_size, (const unsigned char *)header, size) ||
         !der_size ||
         mbedtls_base64_encode(encoded, size + 1, &encoded_size, der, der_size) ||
         encoded_size != size || memcmp(encoded, header, size) ||
-        mbedtls_x509_crt_parse_der(&cert, der, der_size) ||
-        cert.raw.len != der_size || cert.next || !p256(&cert) ||
-        !cert.MBEDTLS_PRIVATE(ca_istrue) ||
-        cert.MBEDTLS_PRIVATE(max_pathlen) != 1 || /* RFC 5280 pathLen = 0. */
-        !(cert.MBEDTLS_PRIVATE(key_usage) & MBEDTLS_X509_KU_KEY_CERT_SIGN) ||
-        cert.MBEDTLS_PRIVATE(sig_md) != MBEDTLS_MD_SHA256 ||
-        cert.MBEDTLS_PRIVATE(sig_pk) != MBEDTLS_PK_SIGALG_ECDSA)
-        goto done;
-    /* Two forms over the same key and subject: the self-signed twin, which
-     * must carry its own valid signature, or the CA issued by the tenant's
-     * Lite parent. That parent never reaches the board, so the issued form,
-     * like the twin, is trusted only as a pin from this authenticated response. */
-    if (cert.subject_raw.len == cert.issuer_raw.len &&
-        !memcmp(cert.subject_raw.p, cert.issuer_raw.p, cert.subject_raw.len) &&
-        (wendy_pki_sha256(cert.tbs.p, cert.tbs.len, hash) ||
-         mbedtls_pk_verify(&cert.pk, MBEDTLS_MD_SHA256, hash, sizeof hash,
-                           cert.MBEDTLS_PRIVATE(sig).p, cert.MBEDTLS_PRIVATE(sig).len)))
+        mbedtls_x509_crt_parse_der(&cert, der, der_size) || !authority_profile(&cert, der_size))
         goto done;
     /* Trust bootstrap does not depend on the device's initial wall clock.
      * Normal TLS validation still checks this CA's lifetime when it is used. */
@@ -67,6 +65,16 @@ done:
     free(der);
     mbedtls_x509_crt_free(&cert);
     return result;
+}
+
+bool wendy_pki_lite_authority_usable(const uint8_t *der, size_t size)
+{
+    if (!der || !size || wendy_pki_crypto_init()) return false;
+    mbedtls_x509_crt cert;
+    mbedtls_x509_crt_init(&cert);
+    bool usable = !mbedtls_x509_crt_parse_der(&cert, der, size) && authority_profile(&cert, size);
+    mbedtls_x509_crt_free(&cert);
+    return usable;
 }
 
 /* mbedTLS exposes the decoded keyUsage bits but not its critical flag. Read

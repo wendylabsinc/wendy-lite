@@ -448,6 +448,11 @@ int pki_http_post_enrollment(const char *url, const char *type, const char *toke
         *lite_authority_header = strdup(response_authority);
     return result;
 }
+/* The real check parses DER; verify and authority tests cover it. */
+bool wendy_pki_lite_authority_usable(const uint8_t *der, size_t size)
+{
+    return size && strcmp((const char *)der, "self-signed-authority");
+}
 int wendy_pki_lite_authority_from_header(const char *header, uint8_t **pem, size_t *pem_size)
 {
     *pem = NULL;
@@ -729,6 +734,16 @@ static void test_lite_authority_lifecycle(void)
     assert(renewal_calls == 2 && !strcmp(lite_authority, "new-authority-pem"));
     assert(wendy_pki_connect(&connection) == ESP_OK);
     assert(renewal_calls == 2);
+
+    /* A self-signed pin from before issued-only firmware counts as missing:
+     * connecting renews until the issued form replaces it. */
+    reset();
+    strcpy(lite_authority, "self-signed-authority");
+    stored_expiry = signed_now + 172800;
+    issuance_success = true;
+    response_authority = "valid-new-authority";
+    assert(wendy_pki_connect(&connection) == ESP_OK);
+    assert(renewal_calls == 1 && !strcmp(lite_authority, "new-authority-pem"));
 
     reset();
     struct wendy_lite_trust trust = {0};
