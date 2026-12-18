@@ -637,3 +637,10 @@ for setup and board limits.
 
 See [Bluetooth radio settings](docs/bluetooth-radio.md) to select a mesh BLE
 profile or configure device-wide transmit power on ESP32-C5/C6.
+
+## Publishing releases
+
+Successful main builds publish unique `nightly-RUN_ID-ATTEMPT` prereleases. Copy
+that tag from the build summary into **Actions → Promote Release → nightly_tag**,
+alongside a new stable `version` such as `v0.16.1`. Promotion rebuilds the selected
+nightly commit for that stable version. Nightly tags are never deleted or reused.
