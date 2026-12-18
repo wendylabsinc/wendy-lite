@@ -1,0 +1,79 @@
+dependencies:
+  esp-pqc:
+    component_hash: 576a44a6dcb8d05e3598b01771ca7ca3178bcb8377c7cb7ce84857ac19f6c237
+    dependencies:
+    - name: idf
+      version: '>=6.0'
+    - git: https://github.com/espressif/esp-pqc.git
+      name: mbedtls
+      path: components/mbedtls
+      version: 37953195672cbc7502b06fc845fc9219627f31fd
+    source:
+      git: https://github.com/espressif/esp-pqc.git
+      path: .
+      type: git
+    version: 37953195672cbc7502b06fc845fc9219627f31fd
+  espressif/cjson:
+    component_hash: e788323270d90738662d66fffa910bfe1fba019bba087f01557e70c40485b469
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.0'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.7.19~2
+  idf:
+    source:
+      type: idf
+    version: 6.0.3
+  mbedtls:
+    component_hash: 91964642379f2a9a6774faa8bc3965d86e73169d10428bda0b125ee489a961a5
+    dependencies: []
+    source:
+      git: https://github.com/espressif/esp-pqc.git
+      path: components/mbedtls
+      type: git
+    version: 37953195672cbc7502b06fc845fc9219627f31fd
+  nanopb:
+    dependencies: []
+    source:
+      path: ../../components/nanopb
+      type: local
+    version: '*'
+  wendy_conf:
+    dependencies:
+    - name: nanopb
+      override_path: ../nanopb
+    source:
+      path: ../../components/wendy_conf
+      type: local
+    version: '*'
+  wendy_net_common:
+    dependencies: []
+    source:
+      path: ../../components/wendy_net_common
+      type: local
+    version: '*'
+  wendy_pki:
+    dependencies:
+    - name: idf
+      version: '>=6.0.3'
+    - git: https://github.com/espressif/esp-pqc.git
+      name: esp-pqc
+      version: 37953195672cbc7502b06fc845fc9219627f31fd
+    - name: espressif/cjson
+      version: ^1.7.19
+    - name: wendy_net_common
+      override_path: ../wendy_net_common
+    - name: wendy_conf
+      override_path: ../wendy_conf
+    source:
+      path: ../../components/wendy_pki
+      type: local
+    version: '*'
+direct_dependencies:
+- wendy_pki
+manifest_hash: f9998b668019071a983f5c68728b6ab5f23a8a01d6c6778c7658566a9223cd5e
+target: esp32c5
+version: 3.0.0

@@ -1,0 +1,3 @@
+dependencies:
+  wendy_pki:
+    override_path: ../../../components/wendy_pki
