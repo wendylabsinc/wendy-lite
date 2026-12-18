@@ -53,23 +53,21 @@ channels:
 | 2       | `temperature` | sensor, schema `wendy.temperature.celsius.f32le.v1`, 1 Hz, 4 bytes |
 | 3       | `composed`    | sensor, [composed schema](#composed-schema), 1 Hz, 10 bytes        |
 
-Each channel is a separate input, so a client can stream any of them at once.
-Wendy Sensor holds at most four streams (`WCOM_SENSOR_MAX_STREAMS`), counting
-every client: one client can stream all four channels, but a fifth stream has
-its begin refused until a slot frees. The camera is not paced: it sends as fast
-as the link allows. On Wi-Fi that leaves the tone short, and it drops audio
-(see [Test tone](#test-tone)). Subscribing to any other channel fails, and a
-request that names one starts nothing.
+Each channel is a separate input and has one owner at a time. A client can
+stream all four channels. A subscribe request for an occupied channel returns
+BUSY and starts none of the requested channels. Requests with unknown or
+duplicate channel IDs fail. The camera sends as fast as the link allows.
+On Wi-Fi that leaves the tone short, and it drops audio (see [Test tone](#test-tone)).
 
 Each channel has its own loop, in its own task: `video_loop` for channel 0,
 `audio_loop` for channel 1, `simple_sensor_loop` for channel 2 and
-`composed_sensor_loop` for channel 3. On subscribe, the loop opens the stream with
-`wendy_sensor_stream_begin()`. If the stream is refused, it logs a warning
-and waits for the next subscription. Otherwise it pushes buffers through
-`wendy_sensor_stream_push()`, one in flight at a time. An unsubscribe or a
-dropped client stops the loop. It then closes the stream with
-`wendy_sensor_stream_end()` and waits for the close to complete, so a quick
-resubscribe always starts a new stream.
+`composed_sensor_loop` for channel 3. The sources initialize at boot.
+A subscription creates the task on demand and opens the stream with
+`wendy_sensor_stream_begin()`. An open stream pushes buffers through
+`wendy_sensor_stream_push()`, one in flight at a time. The owner's unsubscribe or disconnect requests a
+stop. The task drains any in-flight frame, closes the stream with
+`wendy_sensor_stream_end()`, and exits. The channel becomes available again
+after the task exits.
 
 `video_loop` pushes frames as fast as the link takes them, cycling through the
 four embedded images.

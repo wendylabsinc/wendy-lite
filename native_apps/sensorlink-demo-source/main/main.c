@@ -4,6 +4,9 @@
 
 #include "esp_err.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
 #include "frames.h"
 
 #include "wendy_core.h"
@@ -93,74 +96,103 @@ static enum wcom_sensor_link_result sensor_link_get_manifest(struct wcom_sensor_
     return WCOM_SENSOR_LINK_OK;
 }
 
-static bool channel_known(uint32_t channel_id)
-{
-    switch (channel_id) {
-    case CAMERA_CHANNEL_ID:
-    case AUDIO_CHANNEL_ID:
-    case SIMPLE_SENSOR_CHANNEL_ID:
-    case COMPOSED_SENSOR_CHANNEL_ID:
-        return true;
-    default:
-        return false;
-    }
-}
+struct source_channel {
+    esp_err_t (*init)(void);
+    esp_err_t (*start)(int client_id, uint32_t channel_id, bool *worker_created);
+    void (*stop)(int client_id, uint32_t channel_id, source_task_cb_t on_stopped);
+    bool occupied;
+    int owner;
+};
+
+static struct source_channel s_channels[] = {
+    [CAMERA_CHANNEL_ID] = {video_loop_init, video_loop_start, video_loop_stop},
+    [AUDIO_CHANNEL_ID] = {audio_loop_init, audio_loop_start, audio_loop_stop},
+    [SIMPLE_SENSOR_CHANNEL_ID] = {simple_sensor_loop_init, simple_sensor_loop_start, simple_sensor_loop_stop},
+    [COMPOSED_SENSOR_CHANNEL_ID] = {composed_sensor_loop_init, composed_sensor_loop_start, composed_sensor_loop_stop},
+};
+
+#define CHANNEL_COUNT (sizeof(s_channels) / sizeof(s_channels[0]))
+
+// Commands run on the com task. Stop callbacks clear ownership from
+// the FreeRTOS idle task, so guard the ownership fields across both contexts.
+static portMUX_TYPE s_channel_lock = portMUX_INITIALIZER_UNLOCKED;
 
 static bool all_channels_known(const uint32_t *channel_ids, size_t count)
 {
     for (size_t i = 0; i < count; i++) {
-        if (!channel_known(channel_ids[i])) {
+        if (channel_ids[i] >= CHANNEL_COUNT) {
             return false;
         }
     }
     return true;
 }
 
-// Each channel has its own loop, in its own task.
-static void start_channel(int client_id, uint32_t channel_id)
+static void release_channel(int client_id, uint32_t channel_id)
 {
-    switch (channel_id) {
-    case CAMERA_CHANNEL_ID:
-        video_loop_start(client_id, channel_id);
-        break;
-    case AUDIO_CHANNEL_ID:
-        audio_loop_start(client_id, channel_id);
-        break;
-    case SIMPLE_SENSOR_CHANNEL_ID:
-        simple_sensor_loop_start(client_id, channel_id);
-        break;
-    case COMPOSED_SENSOR_CHANNEL_ID:
-        composed_sensor_loop_start(client_id, channel_id);
-        break;
+    struct source_channel *channel = &s_channels[channel_id];
+    taskENTER_CRITICAL(&s_channel_lock);
+    if (channel->occupied && channel->owner == client_id) {
+        channel->occupied = false;
     }
+    taskEXIT_CRITICAL(&s_channel_lock);
 }
 
-static void stop_channel(int client_id, uint32_t channel_id)
+static void request_channel_stop(int client_id, uint32_t channel_id)
 {
-    switch (channel_id) {
-    case CAMERA_CHANNEL_ID:
-        video_loop_stop(client_id, channel_id);
-        break;
-    case AUDIO_CHANNEL_ID:
-        audio_loop_stop(client_id, channel_id);
-        break;
-    case SIMPLE_SENSOR_CHANNEL_ID:
-        simple_sensor_loop_stop(client_id, channel_id);
-        break;
-    case COMPOSED_SENSOR_CHANNEL_ID:
-        composed_sensor_loop_stop(client_id, channel_id);
-        break;
+    struct source_channel *channel = &s_channels[channel_id];
+    taskENTER_CRITICAL(&s_channel_lock);
+    bool owned = channel->occupied && channel->owner == client_id;
+    taskEXIT_CRITICAL(&s_channel_lock);
+
+    if (owned) {
+        channel->stop(client_id, channel_id, release_channel);
     }
 }
 
 static enum wcom_sensor_link_result sensor_link_subscribe(int client_id, const uint32_t *channel_ids, size_t count)
 {
-    // Check the whole request first, so a refused one starts nothing.
     if (!all_channels_known(channel_ids, count)) {
         return WCOM_SENSOR_LINK_FAIL;
     }
+
+    uint32_t requested = 0;
     for (size_t i = 0; i < count; i++) {
-        start_channel(client_id, channel_ids[i]);
+        uint32_t bit = 1U << channel_ids[i];
+        if (requested & bit) {
+            return WCOM_SENSOR_LINK_FAIL;
+        }
+        requested |= bit;
+    }
+
+    taskENTER_CRITICAL(&s_channel_lock);
+    for (size_t i = 0; i < count; i++) {
+        if (s_channels[channel_ids[i]].occupied) {
+            taskEXIT_CRITICAL(&s_channel_lock);
+            return WCOM_SENSOR_LINK_BUSY;
+        }
+    }
+    for (size_t i = 0; i < count; i++) {
+        struct source_channel *channel = &s_channels[channel_ids[i]];
+        channel->owner = client_id;
+        channel->occupied = true;
+    }
+    taskEXIT_CRITICAL(&s_channel_lock);
+
+    for (size_t i = 0; i < count; i++) {
+        uint32_t channel_id = channel_ids[i];
+        bool worker_created;
+        esp_err_t err = s_channels[channel_id].start(client_id, channel_id, &worker_created);
+        if (err != ESP_OK) {
+            // Workers already created keep their ownership until they exit.
+            size_t started = i + (worker_created ? 1 : 0);
+            for (size_t j = 0; j < started; j++) {
+                request_channel_stop(client_id, channel_ids[j]);
+            }
+            for (size_t j = started; j < count; j++) {
+                release_channel(client_id, channel_ids[j]);
+            }
+            return err == ESP_ERR_INVALID_STATE ? WCOM_SENSOR_LINK_BUSY : WCOM_SENSOR_LINK_FAIL;
+        }
     }
     return WCOM_SENSOR_LINK_OK;
 }
@@ -171,17 +203,16 @@ static enum wcom_sensor_link_result sensor_link_unsubscribe(int client_id, const
         return WCOM_SENSOR_LINK_FAIL;
     }
     for (size_t i = 0; i < count; i++) {
-        stop_channel(client_id, channel_ids[i]);
+        request_channel_stop(client_id, channel_ids[i]);
     }
     return WCOM_SENSOR_LINK_OK;
 }
 
 static void sensor_link_disconnected(int client_id)
 {
-    stop_channel(client_id, CAMERA_CHANNEL_ID);
-    stop_channel(client_id, AUDIO_CHANNEL_ID);
-    stop_channel(client_id, SIMPLE_SENSOR_CHANNEL_ID);
-    stop_channel(client_id, COMPOSED_SENSOR_CHANNEL_ID);
+    for (uint32_t channel_id = 0; channel_id < CHANNEL_COUNT; channel_id++) {
+        request_channel_stop(client_id, channel_id);
+    }
 }
 
 static const struct wcom_sensor_link_delegate sensor_link_delegate = {
@@ -210,12 +241,11 @@ static void log_frames(void)
 
 void app_main(void)
 {
-    // The loops must be up before wendy_core_init(): from then on a client
-    // can subscribe, and subscribing starts them.
-    ESP_ERROR_CHECK(video_loop_init());
-    ESP_ERROR_CHECK(audio_loop_init());
-    ESP_ERROR_CHECK(simple_sensor_loop_init());
-    ESP_ERROR_CHECK(composed_sensor_loop_init());
+    // Initialize the loops before wendy_core_init(), which allows clients
+    // to subscribe and start streaming.
+    for (size_t i = 0; i < CHANNEL_COUNT; i++) {
+        ESP_ERROR_CHECK(s_channels[i].init());
+    }
 
     wendy_sensor_register_source(&sensor_link_delegate);
     ESP_ERROR_CHECK(wendy_core_init());
