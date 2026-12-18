@@ -113,29 +113,33 @@ static void test_handshake_deadline(void)
     /* A client that connects and sends nothing is dropped at the deadline,
      * and the wait sleeps in select() instead of spinning. */
     handshake_steps = 0;
+    struct wendy_server_tls_trace trace;
     int64_t start = esp_timer_get_time();
-    assert(wendy_server_anonymous_handshake(&connection, connection.fd, 100000) ==
+    assert(wendy_server_anonymous_handshake(&connection, connection.fd, 100000, &trace) ==
            WENDY_SERVER_TLS_HANDSHAKE_TIMEOUT);
     int64_t elapsed = esp_timer_get_time() - start;
     assert(elapsed >= 100000 && elapsed < 1000000);
     assert(handshake_steps <= 3);
+    assert(trace.read_waits >= 1 && trace.write_waits == 0 && !trace.socket_operation);
     assert(fcntl(connection.fd, F_GETFL, 0) & O_NONBLOCK);
 
     /* Client input wakes the wait and the handshake completes. */
     assert(write(sockets[1], "h", 1) == 1);
     handshake_steps = 0;
     start = esp_timer_get_time();
-    assert(wendy_server_anonymous_handshake(&connection, connection.fd, 5000000) == 0);
+    assert(wendy_server_anonymous_handshake(&connection, connection.fd, 5000000, &trace) == 0);
     assert(esp_timer_get_time() - start < 1000000 && handshake_steps == 1);
+    assert(trace.read_waits == 0 && trace.write_waits == 0 && !trace.socket_operation);
 
     /* A TLS failure is reported unchanged. */
     handshake_error = -0x7780;
-    assert(wendy_server_anonymous_handshake(&connection, connection.fd, 5000000) == -0x7780);
+    assert(wendy_server_anonymous_handshake(&connection, connection.fd, 5000000, &trace) == -0x7780);
     handshake_error = 0;
 
     /* A descriptor that cannot be watched is refused before any TLS work. */
     handshake_steps = 0;
-    assert(wendy_server_anonymous_handshake(&connection, -1, 5000000) == -1);
+    assert(wendy_server_anonymous_handshake(&connection, -1, 5000000, &trace) == -1);
+    assert(!strcmp(trace.socket_operation, "fd_range") && trace.socket_errno == EINVAL);
     assert(handshake_steps == 0);
 
     assert(close(sockets[0]) == 0);

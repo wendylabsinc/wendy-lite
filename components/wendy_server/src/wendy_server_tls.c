@@ -56,13 +56,23 @@ int wendy_server_add_anonymous_tls_link(esp_tls_t *tls,
         tls, handler, WCOM_LINK_PERMISSION_FULL);
 }
 
-int wendy_server_anonymous_handshake(esp_tls_t *tls, int fd, int64_t timeout_us)
+int wendy_server_anonymous_handshake(esp_tls_t *tls, int fd, int64_t timeout_us,
+                                    struct wendy_server_tls_trace *trace)
 {
+    *trace = (struct wendy_server_tls_trace){0};
     /* On a blocking socket mbedtls_ssl_handshake() waits in recv() for as long
      * as a silent client stays connected, and the deadline is never checked. */
-    if (fd < 0 || fd >= FD_SETSIZE) return -1;
+    if (fd < 0 || fd >= FD_SETSIZE) {
+        trace->socket_operation = "fd_range";
+        trace->socket_errno = EINVAL;
+        return -1;
+    }
     int flags = fcntl(fd, F_GETFL, 0);
-    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) return -1;
+    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+        trace->socket_operation = "fcntl";
+        trace->socket_errno = errno;
+        return -1;
+    }
     int64_t deadline = esp_timer_get_time() + timeout_us;
     int ret;
     while ((ret = esp_tls_server_session_continue_async(tls)) != 0) {
@@ -75,10 +85,17 @@ int wendy_server_anonymous_handshake(esp_tls_t *tls, int fd, int64_t timeout_us)
         FD_SET(fd, &set);
         struct timeval wait = {.tv_sec = left / 1000000, .tv_usec = left % 1000000};
         bool reading = ret == ESP_TLS_ERR_SSL_WANT_READ;
+        if (reading)
+            ++trace->read_waits;
+        else
+            ++trace->write_waits;
         // A select() timeout loops once more; the deadline check above ends it.
         if (select(fd + 1, reading ? &set : NULL, reading ? NULL : &set, NULL, &wait) < 0 &&
-            errno != EINTR)
+            errno != EINTR) {
+            trace->socket_operation = "select";
+            trace->socket_errno = errno;
             return -1;
+        }
     }
     return 0;
 }
