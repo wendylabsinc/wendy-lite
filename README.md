@@ -637,3 +637,15 @@ for setup and board limits.
 
 See [Bluetooth radio settings](docs/bluetooth-radio.md) to select a mesh BLE
 profile or configure device-wide transmit power on ESP32-C5/C6.
+
+## Publishing releases
+
+Successful pushes to `main` publish a prerelease tagged `nightly-YYYYMMDDTHHMMSS`,
+for example `nightly-20261221T095359`. The timestamp records when publication
+starts in UTC. Rerunning publication gives the same commit a fresh tag.
+
+Copy the tag from the build summary into **Actions → Promote Release → nightly_tag**
+and enter a new stable `version` such as `v0.16.1`. Promotion checks that the
+nightly is a published prerelease and rebuilds its exact commit. If publication
+failed after creating a tag, rerun the job. The workflow never reuses or moves
+an existing tag.

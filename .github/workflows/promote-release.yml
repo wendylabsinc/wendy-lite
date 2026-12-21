@@ -6,6 +6,9 @@ on:
       version:
         description: 'Version tag (e.g. v1.0.0)'
         required: true
+      nightly_tag:
+        description: 'Published nightly tag to promote (e.g. nightly-20261221T095359)'
+        required: true
 
 jobs:
   promote:
@@ -16,23 +19,35 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Validate version format
+      - name: Validate release inputs
         env:
           VERSION: ${{ inputs.version }}
+          NIGHTLY_TAG: ${{ inputs.nightly_tag }}
         run: |
+          set -euo pipefail
           if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "Error: version must match vX.Y.Z"
             exit 1
           fi
+          if [[ ! "$NIGHTLY_TAG" =~ ^nightly-[0-9]{8}T[0-9]{6}$ ]]; then
+            echo "Error: nightly_tag must match nightly-YYYYMMDDTHHMMSS (UTC)"
+            exit 1
+          fi
 
-      - name: Push release tag at nightly's commit
+      - name: Push release tag at selected nightly commit
         env:
+          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
+          NIGHTLY_TAG: ${{ inputs.nightly_tag }}
         run: |
           set -euo pipefail
-          # targetCommitish may be "main". Resolve the actual nightly tag
-          # and fetch its commit, which may be absent from a shallow checkout.
-          git fetch --no-tags origin refs/tags/nightly
+          # A draft or missing release is not a successful nightly publication.
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$NIGHTLY_TAG" > "$RUNNER_TEMP/nightly-release.json"
+          jq -e --arg tag "$NIGHTLY_TAG" \
+            '.tag_name == $tag and .draft == false and .prerelease == true and .published_at != null' \
+            "$RUNNER_TEMP/nightly-release.json" > /dev/null
+          # Resolve the actual tag, not target_commitish (which may be "main").
+          git fetch --no-tags origin "refs/tags/$NIGHTLY_TAG"
           COMMIT=$(git rev-parse 'FETCH_HEAD^{commit}')
           git tag "$VERSION" "$COMMIT"
           git push origin "refs/tags/$VERSION"
