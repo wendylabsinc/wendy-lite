@@ -7,7 +7,7 @@ on:
         description: 'Version tag (e.g. v1.0.0)'
         required: true
       nightly_tag:
-        description: 'Published nightly tag to promote (nightly-RUN_ID-ATTEMPT)'
+        description: 'Published nightly tag to promote (e.g. nightly-20261221T095359)'
         required: true
 
 jobs:
@@ -29,8 +29,8 @@ jobs:
             echo "Error: version must match vX.Y.Z"
             exit 1
           fi
-          if [[ ! "$NIGHTLY_TAG" =~ ^nightly-[0-9]+-[0-9]+$ ]]; then
-            echo "Error: nightly_tag must match nightly-RUN_ID-ATTEMPT"
+          if [[ ! "$NIGHTLY_TAG" =~ ^nightly-[0-9]{8}T[0-9]{6}$ ]]; then
+            echo "Error: nightly_tag must match nightly-YYYYMMDDTHHMMSS (UTC)"
             exit 1
           fi
 

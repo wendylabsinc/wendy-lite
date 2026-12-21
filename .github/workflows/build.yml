@@ -459,11 +459,23 @@ jobs:
             fi
             binaries+=("$binary")
           done <<< "$artifact_paths"
-          # Immutable release tags cannot be reused, even after deletion.
-          # Include the attempt so rerunning publication never reuses a tag.
-          tag="nightly-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          # Claim the tag atomically. Otherwise gh release create could use
+          # another run's tag (and commit) if both publish in the same second.
+          for attempt in 1 2 3; do
+            timestamp=$(date -u +%Y%m%dT%H%M%S)
+            tag="nightly-$timestamp"
+            if response=$(gh api "repos/$GITHUB_REPOSITORY/git/refs" \
+                -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA"); then
+              break
+            fi
+            if [[ "$attempt" == 3 || "$(jq -r '.message' <<< "$response")" != "Reference already exists" ]]; then
+              echo "::error::Could not create $tag at $GITHUB_SHA"
+              exit 1
+            fi
+            sleep 1
+          done
           gh release create "$tag" \
-            --target "$GITHUB_SHA" \
+            --verify-tag \
             --prerelease \
             --latest=false \
             --title "Nightly $tag" \
