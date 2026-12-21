@@ -155,20 +155,36 @@ The firmware retains the pending certificate and authority header separately fro
 its usable identity so verification can retry without spending the one-use token
 again. Missing or malformed initial authority data cannot activate an identity.
 
-Firmware sends `X-Wendy-Lite-Anchor: issued` on enrollment and renewal. A server
-that supports it answers with the Lite CAs issued by the tenant's P-256 Lite
-parent and returns the same header as an acknowledgement, which the firmware
-logs: the issued Lite Operator CA in `X-Wendy-Lite-Operator-Authority`, and the
-issued Lite Device CA as the second certificate of the returned chain, after the
-leaf. An older server answers with the self-signed twins. The header also goes on
-the Lite EST `/cacerts` request, but firmware only requests `full_chain=true`,
-which the server answers with the unchanged ML-DSA chain. Both forms have the
-same key and subject, so firmware accepts either and pins whichever it receives;
-certificates issued under one form verify under the other, and a board that
-holds a twin keeps it until a renewal delivers the issued form. The Lite parent
-never reaches the board: the firmware checks the twin's self-signature, but
-trusts the issued form only as a pin from the authenticated enrollment response,
-exactly as it trusts the twin.
+Firmware sends `X-Wendy-Lite-Anchor: issued` on enrollment and renewal, and on
+the Lite EST `/cacerts` request. The server answers with the Lite CAs issued by
+the tenant's P-256 Lite parent and returns the same header as an acknowledgement,
+which the firmware logs: the issued Lite Operator CA in
+`X-Wendy-Lite-Operator-Authority`, and the issued Lite Device CA as the second
+certificate of the returned chain, after the leaf. Firmware only requests
+`full_chain=true` from `/cacerts`, which the server answers with the unchanged
+ML-DSA chain. The Lite parent never reaches the board: firmware trusts the
+issued form only as a pin from the authenticated enrollment response or, for
+the Lite Device CA, from the device CA bundle installed over USB.
+
+Firmware never trusts a self-signed Lite Device CA or Lite Operator CA, with or
+without ML-DSA verification. It refuses one in the
+`X-Wendy-Lite-Operator-Authority` header, in a pending issuance, in the stored
+operator pin, in the device CA bundle and in the peer CA snapshot, and never
+uses one as a chain element. A self-signed copy that a peer sends alongside its
+leaf is ignored: the pin decides.
+
+This firmware therefore cannot enroll against a PKI that serves only the
+self-signed Lite CAs. A board updated from older firmware recovers as follows:
+
+- A stored self-signed Lite operator pin counts as missing. The next control
+  connection renews the identity to obtain the issued form; relay sessions
+  are refused until then. No operator action is needed.
+- A device CA bundle that holds a self-signed Lite CA fails validation, and the
+  firmware logs that it no longer trusts it. LAN, BLE and Cloud stop until the
+  board is enrolled again over USB by a CLI that installs the issued Lite
+  Device CA.
+- A pending issuance whose authority header is self-signed cannot complete;
+  recover the board with USB enrollment.
 
 An installed certificate is distinct from broker presence. The broker establishes
 presence after mTLS authentication, asset lookup, revocation checks, and the

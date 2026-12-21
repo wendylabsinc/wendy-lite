@@ -1000,8 +1000,7 @@ static void release_identity_input(struct pki_tls_owned_identity *owned)
     memset(owned, 0, sizeof *owned);
 }
 /* Only a self-signed CA (and the pinned Lite Device CA, see below) is an
- * implicit common root. A locally pinned
- * intermediate may be absent from the remote peer's trust store; keep it in
+ * implicit common root. A locally pinned intermediate may be absent from the remote peer's trust store; keep it in
  * the presentation unless the exact-issuer optimization separately agrees. */
 static bool presented_self_signed_root(mbedtls_x509_crt *cert)
 {
@@ -1028,8 +1027,8 @@ static bool presented_self_signed_root(mbedtls_x509_crt *cert)
                                   cert->MBEDTLS_PRIVATE(sig).p, cert->MBEDTLS_PRIVATE(sig).len);
 }
 /* Omit a provable self-signed root exactly present in local trust, or the
- * issued Lite Device CA when local trust pins that CA's key and subject in
- * either form: peers that verify Lite leaves pin it too, as they pin the twin. */
+ * issued Lite Device CA when local trust pins that CA's key and subject:
+ * peers that verify Lite leaves pin it too. */
 static void trim_presented_anchor(wendy_pki_connection *c)
 {
     mbedtls_x509_crt *previous = &c->certificate;
@@ -2617,7 +2616,7 @@ static int http_request(const char *url, const char *type, const char *token, co
     int answer = -1;
     char headers[1400];
     /* Ask for the Lite CAs issued by the tenant Lite parent. A server without
-     * the selector serves the self-signed twins; both forms are accepted. */
+     * the selector serves self-signed Lite CAs, which firmware refuses. */
     static const char lite_anchor[] = "X-Wendy-Lite-Anchor: issued\r\n";
     int n = est ? snprintf(headers, sizeof headers,
                            "GET %s HTTP/1.1\r\nHost: %s\r\nAccept: application/pkcs7-mime\r\n%s"
@@ -2698,8 +2697,11 @@ static int http_request(const char *url, const char *type, const char *token, co
     if (lite_authority_header) {
         *lite_authority_header = r->lite_authority;
         r->lite_authority = NULL;
-        ESP_LOGI("wendy_pki", "Lite CA form: %s", lite_anchor_issued(r)
-                 ? "issued by the tenant Lite parent (acknowledged)" : "self-signed twin (no ack)");
+        if (lite_anchor_issued(r))
+            ESP_LOGI("wendy_pki", "Lite CA form: issued by the tenant Lite parent (acknowledged)");
+        else
+            ESP_LOGW("wendy_pki", "PKI did not acknowledge X-Wendy-Lite-Anchor: issued; "
+                     "it serves self-signed Lite CAs, which firmware refuses");
     }
     answer = 0;
 done:
@@ -2844,7 +2846,8 @@ static void add_lite_operator_anchor(wendy_pki_connection *c, struct wendy_conf_
     wendy_net_memory_scope_t previous = connection_scope(c);
     int r = pki_parse_certificate_bundle(&c->roots, authority.data, authority.size, false);
     mbedtls_x509_crt *added = last->next;
-    if (r || !added || added->next || !added->MBEDTLS_PRIVATE(ca_istrue)) {
+    if (r || !added || added->next || !added->MBEDTLS_PRIVATE(ca_istrue) ||
+        !wendy_pki_lite_authority_usable(added->raw.p, added->raw.len)) {
         if (added) {
             last->next = NULL;
             mbedtls_x509_crt_free(added);
@@ -2869,6 +2872,12 @@ static int accept_peer(int fd, const uint8_t *key, size_t key_size, struct wendy
     if (out) *out = NULL;
     if (!out || !key || !key_size || (!cert.data && !(owned && owned->read_der)) || !tenant ||
         (stream && (!stream->read || !stream->write || !stream->wait))) {
+        if (fd >= 0) close(fd);
+        return -1;
+    }
+    /* The relay passes its Lite Operator Authority as the only root. */
+    if (lite && !wendy_pki_lite_authority_usable(roots.data, roots.size)) {
+        ESP_LOGW("wendy_pki", "Lite operator authority is self-signed or invalid; renewal required");
         if (fd >= 0) close(fd);
         return -1;
     }
