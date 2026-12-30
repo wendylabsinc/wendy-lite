@@ -16,6 +16,13 @@
 #define WND_RECEIPTS_MAX (8 + 65 * WND_ORIGINS_MAX)
 #define WND_UNSUPPORTED 5
 #define WND_CONFLICT 6
+/* Single actor owns these projections. Directory and compact endpoint cache
+ * can independently retire their reference. No allocation for legacy peers. */
+struct wnd_roles {
+    unsigned refs, count;
+    struct wn_role entries[];
+};
+size_t wnd_role_bytes(const struct wnd_roles *);
 struct wnd_manifest {
     uint8_t device[16];
     struct wn_origin origin;
@@ -24,7 +31,8 @@ struct wnd_manifest {
     /* Local verifier metadata, never encoded in the signed announcement. */
     time_t certificate_not_before, certificate_issuer_not_before, certificate_expires;
     uint16_t agent_port, tls_app_port, quic_app_port;
-    bool withdraw, agent_mtls, platform_lite, sensors;
+    bool withdraw, agent_mtls, platform_lite, platform_os, sensors;
+    struct wnd_roles *roles; /* Only set by authenticated directory admission. */
 };
 struct wnd_entry {
     struct wnd_entry *next;
@@ -83,7 +91,8 @@ struct wne_entry {
     int64_t deadline_us;
     time_t certificate_not_before, certificate_issuer_not_before, certificate_expires;
     uint16_t app_port, agent_port;
-    bool agent_mtls, withdraw;
+    bool agent_mtls, withdraw, platform_os;
+    struct wnd_roles *roles;
 };
 struct wne_cache {
     struct wne_entry *entries;

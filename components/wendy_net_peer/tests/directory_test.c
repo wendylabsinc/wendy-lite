@@ -174,6 +174,131 @@ static int duration_body(uint8_t uuid[16], struct wn_origin *origin, uint64_t re
     }
     return n;
 }
+static void role_limits(mbedtls_pk_context *key, const struct wendy_pki_mesh_peer *identity,
+                        uint8_t uuid[16], struct wn_origin *origin)
+{
+    struct wnd_directory d;
+    struct wne_cache cache = {0};
+    assert(!wnd_init(&d, tenant, self) && !wnd_identity(&d, identity));
+    struct wn_role roles[WN_ROLE_MAX + 1] = {0};
+    for (unsigned i = 0; i <= WN_ROLE_MAX; i++) {
+        snprintf(roles[i].name, sizeof roles[i].name, "role%u", i);
+        roles[i].run = i + 1;
+    }
+    char body[2048], wire[4096];
+    assert(wn_manifest_roles_write(uuid, origin, 1, INT64_C(1800000000000),
+        INT64_C(1800000060000), 5054, 43022, NULL, false, NULL, 0,
+        roles, WN_ROLE_MAX + 1, body, sizeof body) < 0);
+    int n = wn_manifest_roles_write(uuid, origin, 1, INT64_C(1800000000000),
+        INT64_C(1800000060000), 5054, 43022, NULL, false, NULL, 0,
+        roles, WN_ROLE_MAX, body, sizeof body);
+    assert(n > 0);
+#ifdef WENDY_NET_MEMORY_HOST_BUDGET_TEST
+    /* Exercise a smaller destination independently of the protocol limit. */
+    struct wn_doc doc;
+    struct wn_role one[1];
+    assert(!wn_doc_parse(&doc, body, (size_t)n));
+    assert(!read_roles(&doc, 0, one, 1));
+#endif
+    int size = envelope(key, body, (size_t)n, wire, sizeof wire);
+    assert(size > 0 && !wnd_accept(&d, wire, (size_t)size, 0, 1));
+    struct wnd_entry *e = d.entries;
+    assert(e->manifest.roles && e->manifest.roles->count == WN_ROLE_MAX);
+    assert(!wne_update(&cache, &e->manifest, e->body_hash, e->deadline_us, 2));
+    assert(cache.entries->roles == e->manifest.roles);
+
+    /* A newer signed but oversized map must retire every previous offer. */
+    n = body_write(uuid, origin, 2, 5054, false, body);
+    assert((uint8_t)body[0] == 0xad);
+    body[0]++;
+    struct wn_writer w = {.data = (uint8_t *)body, .size = (size_t)n,
+                          .capacity = sizeof body, .maximum = sizeof body};
+    wn_text(&w, "h");
+    wn_map(&w, WN_ROLE_MAX + 1);
+    for (unsigned i = 0; i <= WN_ROLE_MAX; i++) {
+        wn_text(&w, roles[i].name);
+        wn_uint(&w, roles[i].run);
+    }
+    n = wn_finish(&w);
+    assert(n > 0);
+    size = envelope(key, body, (size_t)n, wire, sizeof wire);
+    assert(size > 0 && !wnd_accept(&d, wire, (size_t)size, 0, 3));
+    assert(!e->manifest.roles && e->deadline_us > 3);
+    assert(!wne_update(&cache, &e->manifest, e->body_hash, e->deadline_us, 4));
+    assert(!cache.entries->roles);
+    wne_clear(&cache);
+    wnd_deinit(&d);
+}
+
+static void role_lifetime(mbedtls_pk_context *key, const struct wendy_pki_mesh_peer *identity,
+                          uint8_t uuid[16], struct wn_origin *origin)
+{
+    struct wnd_directory d;
+    struct wne_cache c = {0};
+    assert(!wnd_init(&d, tenant, self) && !wnd_identity(&d, identity));
+    struct wn_role roles[] = {{"example.worker.v1", UINT64_MAX}, {"example.v1", 0}};
+    char body[2048], wire[4096];
+    int n = wn_manifest_roles_write(uuid, origin, 1, INT64_C(1800000000000),
+        INT64_C(1800000060000), 5054, 43022, NULL, false, NULL, 0, roles, 2, body, sizeof body);
+    assert(n > 0);
+    int size = envelope(key, body, (size_t)n, wire, sizeof wire);
+    assert(size > 0 && !wnd_accept(&d, wire, (size_t)size, 0, 1));
+    struct wnd_entry *e = d.entries;
+    const struct wnd_roles *r = e->manifest.roles;
+    assert(r && r->count == 2 && !r->entries[0].run);
+    assert(!strcmp(r->entries[1].name, "example.worker.v1") && r->entries[1].run == UINT64_MAX);
+    assert(!wne_update(&c, &e->manifest, e->body_hash, e->deadline_us, 2));
+    assert(c.entries->roles == r && r->refs == 2);
+    assert(!wnd_accept(&d, wire, (size_t)size, 0, 3) && e->manifest.roles == r);
+#if WN_ROUTE_HANDOFF_ENABLED
+    /* A new run can coincide with the next Babel sequence. Keep the
+     * installed tuple under its original deadline, but retire the old run. */
+    e->pending_receipt = false;
+    struct wn_origin next = *origin;
+    next.seqno++;
+    roles[0].run = 42;
+    n = wn_manifest_roles_write(uuid, &next, 2, INT64_C(1800000000000),
+        INT64_C(1800000060000), 5054, 43022, NULL, false, NULL, 0, roles, 2, body, sizeof body);
+    assert(n > 0);
+    size = envelope(key, body, (size_t)n, wire, sizeof wire);
+    assert(size > 0 && !wnd_accept(&d, wire, (size_t)size, 0, 4));
+    assert(wnd_authorizes(&d, e->address, origin->router_id, origin->seqno, 4));
+    assert(e->handoff && e->handoff->prior.deadline_us == c.entries->deadline_us);
+    assert(e->manifest.roles && e->manifest.roles->entries[1].run == 42 && r->refs == 1);
+#endif
+    /* A malformed optional role map withdraws the projection but preserves the route. */
+    n = body_write(uuid, origin, 3, 5054, false, body);
+    struct wn_writer w = {.data = (uint8_t *)body, .size = (size_t)n,
+                          .capacity = sizeof body, .maximum = sizeof body};
+    body[0] = (char)0xae;
+    wn_text(&w, "h");
+    wn_map(&w, 1);
+    wn_text(&w, "bad role");
+    wn_uint(&w, 2);
+    n = wn_finish(&w);
+    assert(n > 0);
+    /* Changing only a malformed extension must change the continuity hash. */
+    struct wn_doc doc;
+    uint8_t before[32], after[32];
+    assert(!wn_doc_parse(&doc, body, (size_t)n) && !wn_route_continuity(&doc, 0, before));
+    assert(body[n - 1] == 2);
+    body[n - 1] = 3;
+    assert(!wn_doc_parse(&doc, body, (size_t)n) && !wn_route_continuity(&doc, 0, after));
+    assert(memcmp(before, after, sizeof before));
+    size = envelope(key, body, (size_t)n, wire, sizeof wire);
+    assert(size > 0 && !wnd_accept(&d, wire, (size_t)size, 0, 4));
+    assert(!e->manifest.roles && e->deadline_us > 4 && r->refs == 1);
+    assert(!wne_update(&c, &e->manifest, e->body_hash, e->deadline_us, 5));
+    assert(!c.entries->roles);
+    roles[0] = roles[1];
+    assert(wn_manifest_roles_write(uuid, origin, 3, INT64_C(1800000000000),
+        INT64_C(1800000060000), 5054, 43022, NULL, false, NULL, 0, roles, 2, body, sizeof body) < 0);
+    assert(!wn_role_name_valid("-oops") && !wn_role_name_valid("") &&
+           !wn_role_name_valid("UPPER") && !wn_role_name_valid("oops/role"));
+    wnd_deinit(&d);
+    wne_clear(&c);
+}
+
 static void monotonic_lifetime(mbedtls_pk_context *key, const struct wendy_pki_mesh_peer *identity,
                                uint8_t uuid[16], struct wn_origin *origin)
 {
@@ -783,6 +908,8 @@ int main(int argc, char **argv)
     wn_address(uuid, address);
     struct wn_origin origin = {.router_id = UINT64_MAX - 1, .seqno = 65535};
     compact_handoff(&key, &peer, uuid);
+    role_limits(&key, &peer, uuid, &origin);
+    role_lifetime(&key, &peer, uuid, &origin);
     future_fields(&key, &peer, uuid, &origin);
     monotonic_lifetime(&key, &peer, uuid, &origin);
     dynamic_receipts(&key, &peer);

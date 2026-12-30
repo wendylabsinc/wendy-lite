@@ -176,3 +176,14 @@ int wn_doc_hash_string(const struct wn_doc *, int, char[65]);
 int wn_manifest_services_write(const uint8_t self[16], const struct wn_origin *, uint64_t, int64_t,
                                int64_t, uint16_t, uint16_t, const char *, bool, const void *,
                                size_t, char *, size_t);
+
+#define WN_ROLE_MAX 8
+#define WN_ROLE_NAME_MAX 48
+struct wn_role {
+    char name[WN_ROLE_NAME_MAX + 1];
+    uint64_t run; /* zero offers the role, a nonzero value claims a ready run */
+};
+bool wn_role_name_valid(const char *);
+int wn_manifest_roles_write(const uint8_t self[16], const struct wn_origin *, uint64_t, int64_t,
+                            int64_t, uint16_t, uint16_t, const char *, bool, const void *,
+                            size_t, const struct wn_role *, size_t, char *, size_t);

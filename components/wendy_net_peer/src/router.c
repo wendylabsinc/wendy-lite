@@ -681,8 +681,12 @@ int wnr_packet(const struct wnr_core *c, uint64_t incoming, void *data, size_t s
 }
 size_t wnr_memory(const struct wnr_core *c)
 {
+    size_t extra = 0;
+    for (const struct wne_entry *e = c->endpoints.entries; e; e = e->next)
+        if (e->roles && e->roles->refs == 1)
+            extra += wnd_role_bytes(e->roles);
     return sizeof *c + wb_memory(&c->babel).current - sizeof c->babel + wnd_memory(&c->directory) -
-           sizeof c->directory + c->checkpoint_capacity +
+           sizeof c->directory + c->checkpoint_capacity + extra +
            c->endpoints.count * sizeof(struct wne_entry) +
            (c->operators ? sizeof *c->operators + wno_memory(c->operators) : 0);
 }

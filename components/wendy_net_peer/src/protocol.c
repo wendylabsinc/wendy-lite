@@ -135,6 +135,33 @@ int wn_manifest_services_write(const uint8_t self[16], const struct wn_origin *o
                                uint16_t app_port, const char *display_name, bool sensors,
                                const void *services, size_t services_size, char *out, size_t cap)
 {
+    return wn_manifest_roles_write(self, origin, revision, issued, expires, port, app_port,
+                                   display_name, sensors, services, services_size, NULL, 0, out, cap);
+}
+bool wn_role_name_valid(const char *name)
+{
+    if (!name || !*name)
+        return false;
+    for (unsigned i = 0; name[i]; i++) {
+        const char c = name[i];
+        if (i == WN_ROLE_NAME_MAX || !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+                                      (i && (c == '.' || c == '_' || c == '-'))))
+            return false;
+    }
+    return true;
+}
+/* Canonical definite-length text keys sort by encoded length, then bytes. */
+static int role_order(const struct wn_role *a, const struct wn_role *b)
+{
+    int len = (int)strlen(a->name) - (int)strlen(b->name);
+    return len ? len : strcmp(a->name, b->name);
+}
+int wn_manifest_roles_write(const uint8_t self[16], const struct wn_origin *origin,
+                            uint64_t revision, int64_t issued, int64_t expires, uint16_t port,
+                            uint16_t app_port, const char *display_name, bool sensors,
+                            const void *services, size_t services_size, const struct wn_role *roles,
+                            size_t count, char *out, size_t cap)
+{
     if (!self || !origin || !revision || !origin->router_id || origin->router_id == UINT64_MAX ||
         issued <= 0 || expires <= issued || expires - issued > 900000 || !port)
         return -1;
@@ -146,7 +173,9 @@ int wn_manifest_services_write(const uint8_t self[16], const struct wn_origin *o
     if (display_name && strlen(display_name) > 255)
         return -1;
     struct wn_writer w = {.data = (uint8_t *)out, .capacity = cap, .maximum = WN_MANIFEST_BODY_MAX};
-    wn_map(&w, 13);
+    if (count > WN_ROLE_MAX || (count && !roles))
+        return -1;
+    wn_map(&w, count ? 14 : 13);
     wn_key(&w, "agentPort");
     wn_uint(&w, port);
     wn_key(&w, "revision");
@@ -170,6 +199,27 @@ int wn_manifest_services_write(const uint8_t self[16], const struct wn_origin *o
     wn_text(&w, device);
     wn_key(&w, "Expires");
     wn_uint(&w, (uint64_t)expires);
+    if (count) {
+        wn_text(&w, "h");
+        wn_map(&w, count);
+        const struct wn_role *sorted[WN_ROLE_MAX];
+        for (size_t i = 0; i < count; i++) {
+            if (!wn_role_name_valid(roles[i].name))
+                return -1;
+            size_t j = i;
+            while (j && role_order(&roles[i], sorted[j - 1]) < 0) {
+                sorted[j] = sorted[j - 1];
+                j--;
+            }
+            if (j && !role_order(&roles[i], sorted[j - 1]))
+                return -1;
+            sorted[j] = &roles[i];
+        }
+        for (size_t i = 0; i < count; i++) {
+            wn_text(&w, sorted[i]->name);
+            wn_uint(&w, sorted[i]->run);
+        }
+    }
     wn_key(&w, "Issued");
     wn_uint(&w, (uint64_t)issued);
     wn_key(&w, "platform");
