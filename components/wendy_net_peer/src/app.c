@@ -504,6 +504,20 @@ static int begin_pair(struct app_flow *f)
     f->pair_guest = wnad_connect("127.0.0.1", ntohs(address.sin_port), &connecting);
     return f->pair_guest < 0 ? -1 : 0;
 }
+/* Reports have no heartbeat frames. Retire silent half-open calls using
+ * transport probes while preserving byte-free steady-state application IO. */
+static void rpc_keepalive(int fd)
+{
+    int enable = 1;
+    (void)setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &enable, sizeof enable);
+#if defined(TCP_KEEPIDLE) && defined(TCP_KEEPINTVL) && defined(TCP_KEEPCNT)
+    int idle = 60, interval = 20, count = 3;
+    (void)setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof idle);
+    (void)setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &interval, sizeof interval);
+    (void)setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &count, sizeof count);
+#endif
+}
+
 /* The generic app listener also accepts operators and physical sockets.
  * WMR1 is restricted to authenticated device sessions on the routed mesh. */
 static int accept_rpc(struct app_flow *f)
@@ -521,6 +535,7 @@ static int accept_rpc(struct app_flow *f)
     f->rpc = wn_rpc_accept(peer, wn_get16(f->request + 4));
     if (!f->rpc)
         return -1;
+    rpc_keepalive(f->fd);
     f->negotiated = true;
     return 0;
 }
@@ -809,8 +824,10 @@ static int rpc_connect(void)
         flow->fd = wnad_connect(host, port, &flow->connecting);
     if (flow->fd < 0)
         close_flow(flow);
-    else
+    else {
+        rpc_keepalive(flow->fd);
         app_actor_add(flow);
+    }
     return 1;
 }
 int wendy_net_app_poll(void)

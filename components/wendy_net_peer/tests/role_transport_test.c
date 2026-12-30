@@ -167,6 +167,28 @@ static void direct(void)
     assert(!memcmp(wire.bytes + request.end + 2, report, sizeof report));
     wn_rpc_close(call);
     assert(!active);
+
+    /* A watch keeps the same stream, sends the next smaller frame after
+     * extended idle, and closes before sampling under a superseded run. */
+    call = wn_rpc_accept(peer, 5);
+    wire = request;
+    while (wire.end < request.end + 2 + sizeof report)
+        assert(wn_rpc_step(call, &wire, now, true) >= 0);
+    wire.at = wire.end;
+    assert(wn_rpc_step(call, &wire, now, true) == 0);
+    assert(wn_rpc_deadline(call) == now + 100000);
+    now += INT64_C(3600000000);
+    while (wire.end < wire.at + 5)
+        assert(wn_rpc_step(call, &wire, now, true) >= 0);
+    assert(wn_get16(wire.bytes + wire.at) == 3);
+    wire.at = wire.end;
+    leader_run++;
+    now += 100000;
+    assert(wn_rpc_step(call, &wire, now, true) < 0);
+    assert(subscription.deliveries == 2);
+    wn_rpc_close(call);
+    assert(!active);
+    leader_run--;
 }
 
 struct viewer {
@@ -190,7 +212,7 @@ static void *relay(void *ctx)
 {
     struct viewer *viewer = ctx;
     int result = wn_graph_relay(peer, leader_run, viewer->watch, viewer, consume, stale);
-    assert(result == 0);
+    assert(viewer->watch ? result == -1 : result == 0);
     return NULL;
 }
 
@@ -236,6 +258,7 @@ int main(void)
     round_trip(44);
     direct();
     graph(false);
+    graph(true);
     wn_rpc_listen(false);
     bool ready, established;
     assert(probe(peer, "wendy.topology.v1", 42, &ready, &established) == -1);

@@ -6,6 +6,7 @@
 #include "pb_encode.h"
 #include <pthread.h>
 #include <stdatomic.h>
+#include <string.h>
 
 /* At most eight attached carriers per router. The additional dictionary
  * entries are retained across churn and charged only as identities arrive. */
@@ -194,17 +195,55 @@ static bool encode(pb_ostream_t *out, const struct wn_direct_watch *w, struct ed
     }
     uint8_t values[1 + MAX_EDGES * 6];
     pb_ostream_t packed = pb_ostream_from_buffer(values, sizeof values);
-    if (!field(out, FRAME_TAG(snapshot), wendy_mesh_topology_v1_TopologyFrame_Snapshot_SNAPSHOT_COMPLETE) ||
-        !pb_encode_varint(&packed, w->degree * 8))
-        return false;
+    bool matched[MAX_EDGES] = {0};
+    memset(next, 0, sizeof w->delivered);
+    if (w->initial) {
+        if (!field(out, FRAME_TAG(snapshot), wendy_mesh_topology_v1_TopologyFrame_Snapshot_SNAPSHOT_COMPLETE) ||
+            !pb_encode_varint(&packed, w->degree * 8))
+            return false;
+    } else {
+        /* Keep parallel links independent. A different enumeration order
+         * must never change a slot or cause a write. */
+        for (unsigned slot = 0; slot < MAX_EDGES; ++slot) {
+            const struct edge *old = &w->delivered[slot];
+            if (!old->id)
+                continue;
+            for (unsigned j = 0; j < w->degree; ++j) {
+                const struct edge *e = &w->captured[j];
+                if (matched[j] || old->id != e->id || old->ref != e->ref || old->carrier != e->carrier)
+                    continue;
+                next[slot] = *e;
+                matched[j] = true;
+                break;
+            }
+            if (!next[slot].id) {
+                if (!field(out, FRAME_TAG(drop_link), slot + 1))
+                    return false;
+            } else if (next[slot].cost != old->cost) {
+                unsigned code = cost_code(next[slot].cost);
+                if (!(code < 7 ? field(out, FRAME_TAG(set_cost), slot * 8 + code)
+                               : field(out, FRAME_TAG(set_exact_cost), slot * 65536 + next[slot].cost)))
+                    return false;
+            }
+        }
+    }
+    unsigned slot = 0;
     for (unsigned i = 0; i < w->degree; ++i) {
+        if (matched[i])
+            continue;
         const struct edge *e = &w->captured[i];
-        next[i] = *e;
+        while (slot < MAX_EDGES && next[slot].id)
+            ++slot;
+        if (slot == MAX_EDGES)
+            return false;
+        next[slot++] = *e;
         if (!pb_encode_varint(&packed, e->ref) ||
             !pb_encode_varint(&packed, cost_code(e->cost) * 16 + e->carrier))
             return false;
     }
-    return length(out, FRAME_TAG(rows), packed.bytes_written) &&
+    if (!packed.bytes_written)
+        return true;
+    return length(out, w->initial ? FRAME_TAG(rows) : FRAME_TAG(add), packed.bytes_written) &&
            pb_write(out, values, packed.bytes_written);
 }
 
