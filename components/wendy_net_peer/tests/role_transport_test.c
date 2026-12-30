@@ -1,5 +1,7 @@
 /* Pump the real actor/worker handoff over a one-byte, backpressured BIO. */
 #include "role_transport.h"
+#include "mesh_topology.h"
+#include "mesh_topology_rpc.h"
 #include "wendy_net_roles.h"
 #include "wendy_net_peer_protocol.h"
 #include "wendy_pki.h"
@@ -11,6 +13,41 @@
 static const uint8_t peer[16] = {1};
 static wn_role_probe_fn probe;
 static int64_t now = 1000;
+static bool active;
+static uint64_t leader_run = UINT64_C(0xfedcba9876543210);
+static const uint8_t report[280] = {1, 2, 3, 4};
+struct wn_direct_watch { int deliveries; };
+static struct wn_direct_watch subscription;
+
+struct wn_direct_watch *wn_direct_open(void)
+{
+    assert(!active);
+    active = true;
+    subscription.deliveries = 0;
+    return &subscription;
+}
+
+void wn_direct_close(struct wn_direct_watch *watch)
+{
+    assert(watch == &subscription && active);
+    active = false;
+}
+
+int wn_direct_poll(struct wn_direct_watch *watch, const uint8_t **data, size_t *size)
+{
+    assert(watch == &subscription && active);
+    *data = report;
+    *size = watch->deliveries++ ? 3 : sizeof report;
+    return 1;
+}
+
+bool wn_role_lookup(const char *role, uint8_t device[16], uint64_t *run)
+{
+    assert(!strcmp(role, WN_TOPOLOGY_ROLE));
+    memcpy(device, peer, 16);
+    *run = leader_run;
+    return true;
+}
 int64_t esp_timer_get_time(void) { return now; }
 void wnad_wake(void) {}
 void wn_role_set_probe(wn_role_probe_fn fn) { probe = fn; }
@@ -95,6 +132,94 @@ static void round_trip(uint64_t run)
     assert(!pthread_join(thread, NULL));
 }
 
+static void direct(void)
+{
+    struct pipe request = {
+        .bytes = {0, 11, 8, 0x90, 0xe4, 0xd0, 0xb2, 0x87, 0xd3, 0xae, 0xee, 0xfe, 1},
+        .end = 13,
+    };
+    uint8_t stranger[16] = {2};
+    struct wn_rpc *call = wn_rpc_accept(stranger, 4);
+    struct pipe wire = request;
+    assert(call);
+    while (wn_rpc_step(call, &wire, now, true) >= 0) {}
+    assert(!active && wire.end == request.end);
+    wn_rpc_close(call);
+    /* Revoke the run after a partial TLS write. Never send the suffix of
+     * the report, even if the socket becomes writable again. */
+    call = wn_rpc_accept(peer, 4);
+    wire = request;
+    while (wire.end < request.end + 140)
+        assert(wn_rpc_step(call, &wire, now, true) >= 0);
+    leader_run++;
+    assert(wn_rpc_cancelled(call));
+    assert(wn_rpc_step(call, &wire, now, true) < 0);
+    assert(wire.end == request.end + 140);
+    wn_rpc_close(call);
+    assert(!active);
+    leader_run--;
+
+    call = wn_rpc_accept(peer, 4);
+    wire = request;
+    while (wn_rpc_step(call, &wire, now, true) >= 0) {}
+    assert(active && wire.end == request.end + 2 + sizeof report);
+    assert(wn_get16(wire.bytes + request.end) == sizeof report);
+    assert(!memcmp(wire.bytes + request.end + 2, report, sizeof report));
+    wn_rpc_close(call);
+    assert(!active);
+}
+
+struct viewer {
+    bool watch;
+    unsigned received;
+};
+static bool consume(void *ctx, const uint8_t *data, size_t size)
+{
+    struct viewer *viewer = ctx;
+    assert(size == 3 && !memcmp(data, report, size));
+    viewer->received++;
+    return true;
+}
+
+static bool stale(void *ctx)
+{
+    return ((struct viewer *)ctx)->received >= 2;
+}
+
+static void *relay(void *ctx)
+{
+    struct viewer *viewer = ctx;
+    int result = wn_graph_relay(peer, leader_run, viewer->watch, viewer, consume, stale);
+    assert(result == 0);
+    return NULL;
+}
+
+static void graph(bool watch)
+{
+    struct viewer viewer = {.watch = watch};
+    pthread_t thread;
+    assert(!pthread_create(&thread, NULL, relay, &viewer));
+    struct wn_rpc *out = take();
+    struct pipe wire = {0};
+    while (!wn_rpc_readable(out))
+        assert(wn_rpc_step(out, &wire, now, true) >= 0);
+    assert(!memcmp(wire.bytes, "WMR1", 4));
+    assert(wn_get16(wire.bytes + 4) == (watch ? 3 : 2));
+    assert(wn_get16(wire.bytes + 6) + 8u == wire.end);
+    wire.at = wire.end;
+    for (int i = 0; i < 1 + watch; ++i) {
+        wn_put16(wire.bytes + wire.end, 3);
+        memcpy(wire.bytes + wire.end + 2, report, 3);
+        wire.end += 5;
+        while (wire.at < wire.end)
+            assert(wn_rpc_step(out, &wire, now, true) >= 0);
+    }
+    assert(!pthread_join(thread, NULL));
+    assert(wn_rpc_cancelled(out));
+    wn_rpc_close(out);
+    assert(viewer.received == 1u + watch);
+}
+
 int main(void)
 {
     wn_rpc_listen(true);
@@ -109,6 +234,8 @@ int main(void)
     round_trip(42);
     round_trip(43); /* Empty protobuf is a valid negative reply. */
     round_trip(44);
+    direct();
+    graph(false);
     wn_rpc_listen(false);
     bool ready, established;
     assert(probe(peer, "wendy.topology.v1", 42, &ready, &established) == -1);

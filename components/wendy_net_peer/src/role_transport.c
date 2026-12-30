@@ -9,6 +9,9 @@
 #include "wendy_net_roles.h"
 #include "wendy_pki.h"
 #include "leadership.pb.h"
+#include "topology.pb.h"
+#include "mesh_topology.h"
+#include "mesh_topology_rpc.h"
 #include "pb_decode.h"
 #include "pb_encode.h"
 #include "esp_timer.h"
@@ -24,8 +27,11 @@
 
 #define PROBE_TIMEOUT_US INT64_C(5000000)
 
-enum { CONFIRM_ROLE = 1, MAX_REQUEST = 128 };
-enum rpc_stage { WRITE_REQUEST, READ_LENGTH, READ_BODY, WRITE_REPLY, DRAIN_REPLY };
+#define GRAPH_TIMEOUT_US INT64_C(30000000)
+#define SAMPLE_INTERVAL_US INT64_C(100000)
+enum { CONFIRM_ROLE = 1, GET_GRAPH = 2, GET_DIRECT = 4 };
+enum { MAX_REQUEST = 128, MAX_FRAME = 4096 };
+enum rpc_stage { WRITE_REQUEST, READ_LENGTH, READ_BODY, WRITE_REPLY, DRAIN_REPLY, WAIT_DIRECT, WRITE_TAIL };
 
 struct wn_rpc {
     atomic_uint owners;
@@ -34,7 +40,11 @@ struct wn_rpc {
     uint16_t method;
     bool server;
     enum rpc_stage stage;
-    int64_t deadline;
+    int64_t deadline, poll_at;
+    struct wn_direct_watch *direct;
+    uint64_t run;
+    const uint8_t *tail;
+    size_t remaining;
     size_t offset, size, capacity;
     uint8_t prefix[2];
     uint8_t request[MAX_REQUEST + 8];
@@ -56,7 +66,8 @@ static struct wn_rpc *new_rpc(const uint8_t peer[16], uint16_t method, size_t ca
         call->method = method;
         memcpy(call->peer, peer, 16);
         call->capacity = capacity;
-        call->deadline = esp_timer_get_time() + PROBE_TIMEOUT_US;
+        call->deadline = esp_timer_get_time() +
+                         (method == CONFIRM_ROLE ? PROBE_TIMEOUT_US : GRAPH_TIMEOUT_US);
     }
     return call;
 }
@@ -70,25 +81,39 @@ static void release(struct wn_rpc *call)
 void wn_rpc_close(struct wn_rpc *call)
 {
     if (call) {
+        if (call->direct)
+            wn_direct_close(call->direct);
         atomic_store(&call->closed, true);
         release(call);
     }
 }
 
+static bool authorized(const struct wn_rpc *call)
+{
+    uint8_t owner[16];
+    uint64_t run;
+    return wn_role_lookup(WN_TOPOLOGY_ROLE, owner, &run) &&
+           run == call->run && !memcmp(call->peer, owner, sizeof owner);
+}
+
 bool wn_rpc_cancelled(struct wn_rpc *call)
 {
-    return call && atomic_load(&call->stop);
+    /* app_step also calls this before flushing pending TLS output. Recheck
+     * the owner while a partial reply is stalled, including its final drain. */
+    return call && (atomic_load(&call->stop) || (call->direct && !authorized(call)));
 }
 
 int64_t wn_rpc_deadline(const struct wn_rpc *call)
 {
+    if (call->stage == WAIT_DIRECT && call->poll_at < call->deadline)
+        return call->poll_at;
     return call->deadline;
 }
 
 bool wn_rpc_readable(struct wn_rpc *call)
 {
     return !atomic_load(&call->available) &&
-           (call->stage == READ_LENGTH || call->stage == READ_BODY);
+           (call->stage == READ_LENGTH || call->stage == READ_BODY || call->stage == WAIT_DIRECT);
 }
 
 void wn_rpc_listen(bool enabled)
@@ -192,9 +217,30 @@ int wn_role_probe(const uint8_t device[16], const char *role, uint64_t run,
     return result;
 }
 
+int wn_graph_relay(const uint8_t device[16], uint64_t run, bool watch, void *context,
+                   bool (*deliver)(void *, const uint8_t *, size_t),
+                   bool (*cancelled)(void *))
+{
+    if (!device || !run || watch || !deliver || !cancelled || cancelled(context))
+        return -1;
+    wendy_mesh_topology_v1_CollectorRequest request = {
+        .expected_run = run, .include_directory = true};
+    struct wn_rpc *call = new_rpc(device, GET_GRAPH, MAX_FRAME);
+    if (!call)
+        return -1;
+    int result = -1;
+    int64_t deadline = call->deadline;
+    if (submit(call, wendy_mesh_topology_v1_CollectorRequest_fields, &request) &&
+        wait_frame(call, deadline, context, cancelled) &&
+        deliver(context, call->frame, call->size))
+        result = 0;
+    cancel(call);
+    return result;
+}
+
 struct wn_rpc *wn_rpc_accept(const uint8_t peer[16], uint16_t method)
 {
-    if (method != CONFIRM_ROLE)
+    if (method != CONFIRM_ROLE && method != GET_DIRECT)
         return NULL;
     struct wn_rpc *call = new_rpc(peer, method, MAX_REQUEST);
     if (call) {
@@ -204,9 +250,50 @@ struct wn_rpc *wn_rpc_accept(const uint8_t peer[16], uint16_t method)
     return call;
 }
 
+static int poll_direct(struct wn_rpc *call, void *tls, int64_t now)
+{
+    /* No second request is legal. A FIN or application data retires demand. */
+    uint8_t extra;
+    ssize_t n = wendy_pki_read(tls, &extra, 1);
+    if (n != -2 && n != -3)
+        return -1;
+    if (now < call->poll_at)
+        return 0;
+    call->poll_at = now + SAMPLE_INTERVAL_US;
+    const uint8_t *body;
+    size_t size;
+    int status = wn_direct_poll(call->direct, &body, &size);
+    if (status <= 0)
+        return status;
+    if (!body || !size || size > MAX_FRAME)
+        return -1;
+
+    /* Most frames fit here with the length, costing just one TLS record.
+     * A larger baseline lends the remaining bytes until the next poll. */
+    size_t first = size > sizeof call->request - 2 ? sizeof call->request - 2 : size;
+    wn_put16(call->request, (uint16_t)size);
+    memcpy(call->request + 2, body, first);
+    call->size = first + 2;
+    call->tail = body + first;
+    call->remaining = size - first;
+    call->stage = WRITE_REPLY;
+    return 1;
+}
+
 static int start_server(struct wn_rpc *call)
 {
     pb_istream_t input = pb_istream_from_buffer(call->frame, call->size);
+    if (call->method == GET_DIRECT) {
+        wendy_mesh_topology_v1_ReporterRequest request = {0};
+        if (!pb_decode(&input, wendy_mesh_topology_v1_ReporterRequest_fields, &request) ||
+            !request.collector_run)
+            return -1;
+        call->run = request.collector_run;
+        if (!authorized(call) || !(call->direct = wn_direct_open()))
+            return -1;
+        call->stage = WAIT_DIRECT;
+        return 1;
+    }
     wendy_mesh_roles_v1_ConfirmRoleRequest request = {0};
     wendy_mesh_roles_v1_ConfirmRoleResponse reply = {0};
     wcom_role_name role;
@@ -231,6 +318,19 @@ int wn_rpc_step(struct wn_rpc *call, void *tls, int64_t now, bool drained)
         return 0;
     if (call->stage == DRAIN_REPLY)
         return drained ? -1 : 0;
+    if (call->stage == WAIT_DIRECT)
+        return poll_direct(call, tls, now);
+    if (call->stage == WRITE_TAIL) {
+        size_t part = call->remaining > 1024 ? 1024 : call->remaining;
+        ssize_t n = wendy_pki_write(tls, call->tail, part);
+        if (n <= 0)
+            return n == -2 || n == -3 ? 0 : -1;
+        call->tail += n;
+        call->remaining -= (size_t)n;
+        if (!call->remaining)
+            call->stage = DRAIN_REPLY;
+        return 1;
+    }
     bool writing = call->stage == WRITE_REQUEST || call->stage == WRITE_REPLY;
     uint8_t *data = writing ? call->request :
                     call->stage == READ_LENGTH ? call->prefix : call->frame;
@@ -244,12 +344,13 @@ int wn_rpc_step(struct wn_rpc *call, void *tls, int64_t now, bool drained)
         return 1;
     call->offset = 0;
     if (writing) {
-        call->stage = call->stage == WRITE_REQUEST ? READ_LENGTH : DRAIN_REPLY;
+        call->stage = call->stage == WRITE_REQUEST ? READ_LENGTH :
+                      call->remaining ? WRITE_TAIL : DRAIN_REPLY;
         return 1;
     }
     if (call->stage == READ_LENGTH) {
         call->size = wn_get16(call->prefix);
-        if (call->size > call->capacity || (call->server && call->size > MAX_REQUEST))
+        if (call->size > call->capacity || (!call->size && call->method != CONFIRM_ROLE))
             return -1;
         call->stage = READ_BODY;
         if (call->size)

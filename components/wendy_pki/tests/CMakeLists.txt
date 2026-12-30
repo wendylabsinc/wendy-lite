@@ -583,7 +583,8 @@ endforeach()
 add_executable(role_transport_test ../../wendy_net_peer/tests/role_transport_test.c
     ../../wendy_net_peer/src/role_transport.c ../../wendy_net_peer/src/protocol.c
     ../../wendy_net_peer/src/binary.c ../../wendy_net_common/src/binary.c
-    ../../wendy_com/src/leadership.pb.c
+    ../../wendy_com/src/leadership.pb.c ../../wendy_com/src/topology.pb.c
+    ../../wendy_com/src/references.pb.c
     ../../nanopb/pb_common.c ../../nanopb/pb_encode.c ../../nanopb/pb_decode.c)
 target_include_directories(role_transport_test PRIVATE ../../wendy_net_peer/include
     ../../wendy_net_peer/src ../../wendy_net_common/include ../../wendy_com/include

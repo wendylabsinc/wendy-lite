@@ -97,3 +97,24 @@ target_compile_definitions(usb_mesh_test PRIVATE CONFIG_WENDY_NET_USB=1)
 target_compile_options(usb_mesh_test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 target_link_libraries(usb_mesh_test PRIVATE Threads::Threads)
 add_test(NAME usb_mesh COMMAND usb_mesh_test)
+
+add_executable(direct_links_test ../../wendy_net_peer/tests/direct_links_test.c
+    ../../wendy_net_peer/src/mesh_topology.c ../src/topology.pb.c ../src/references.pb.c
+    ../../nanopb/pb_common.c ../../nanopb/pb_encode.c ../../nanopb/pb_decode.c)
+target_include_directories(direct_links_test PRIVATE ../include ../../nanopb
+    ../../wendy_pki/tests/stubs ../../wendy_net_peer/src ../../wendy_net_common/include)
+target_compile_options(direct_links_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+target_link_libraries(direct_links_test PRIVATE Threads::Threads)
+add_test(NAME direct_links COMMAND direct_links_test)
+
+add_executable(topology_rpc_test ../../wendy_net_peer/tests/topology_rpc_test.c
+    ../../wendy_net_peer/src/mesh_topology.c ../src/wendy_com_msg.pb.c ../src/wendy_com_response.c
+    ../src/topology.pb.c ../src/references.pb.c ../src/leadership.pb.c ../src/sensorlink.pb.c
+    ../../nanopb/pb_common.c ../../nanopb/pb_encode.c ../../nanopb/pb_decode.c)
+target_include_directories(topology_rpc_test PRIVATE stubs ../include ../../nanopb
+    ../../wendy_net_peer/include ../../wendy_net_peer/src ../../wendy_net_common/include
+    ../../wendy_pki/tests/stubs ../../wendy_pki/include ../../wendy_conf/include ../../wendy_stdio/include)
+target_compile_options(topology_rpc_test PRIVATE -Wall -Wextra -Werror -Wno-unused-parameter -UNDEBUG)
+target_link_libraries(topology_rpc_test PRIVATE Threads::Threads)
+add_test(NAME topology_rpc COMMAND topology_rpc_test)
+set_tests_properties(topology_rpc PROPERTIES TIMEOUT 10)

@@ -64,7 +64,7 @@ struct _agent_link {
 };
 
 struct _span {
-    uint8_t *data;
+    const uint8_t *data;
     size_t size;
 };
 
@@ -431,7 +431,8 @@ static void _process_command(struct _agent_link *link, const WendyComCommand *cm
     uint8_t peer[16];
     bool mesh = wcom_link_mesh_device(link->link_id, peer);
     if (link->permission != WCOM_LINK_PERMISSION_FULL &&
-        !(mesh && cmd->which_params == WendyComCommand_confirm_role_tag) &&
+        !(mesh && (cmd->which_params == WendyComCommand_confirm_role_tag ||
+                   cmd->which_params == WendyComCommand_mesh_topology_tag)) &&
         !((link->permission == WCOM_LINK_PERMISSION_SENSOR_ONLY ||
            link->permission == WCOM_LINK_PERMISSION_MESH_DEVICE) &&
           (cmd->which_params == WendyComCommand_ping_tag ||
@@ -469,6 +470,26 @@ static void _process_command(struct _agent_link *link, const WendyComCommand *cm
         return;
     }
     switch (cmd->which_params) {
+    case WendyComCommand_mesh_topology_tag: {
+        const struct wcom_net_delegate *net = wcom_cmd_net_delegate();
+        const WendyComTopologyRequest *q = &cmd->params.mesh_topology;
+        bool direct = q->which_scope == WendyComTopologyRequest_direct_tag;
+        bool full = q->which_scope == WendyComTopologyRequest_full_tag;
+        if (!net || !net->mesh_topology || q->watch ||
+            !((direct && mesh && q->scope.direct.collector_run) ||
+              (full && link->permission == WCOM_LINK_PERMISSION_FULL))) {
+            resp->result = WendyComResult_WENDY_COM_RESULT_BAD_STATE;
+            break;
+        }
+        resp->result = net->mesh_topology(client_id, cmd->request_id, direct ? peer : NULL, q);
+        if (resp->result == WendyComResult_WENDY_COM_RESULT_OK) {
+            /* A deferred graph may itself depend on USB exchanges on this
+             * link. Keep serving those and other multiplexed channels. */
+            _start_recv_header(link);
+            return;
+        }
+        break;
+    }
     case WendyComCommand_confirm_role_tag: {
         const struct wcom_net_delegate *net = wcom_cmd_net_delegate();
         const wendy_mesh_roles_v1_ConfirmRoleRequest *q = &cmd->params.confirm_role;
