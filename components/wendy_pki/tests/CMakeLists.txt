@@ -198,7 +198,8 @@ add_test(NAME pki_tls_mldsa65 COMMAND "${GO_EXECUTABLE}" run "${CMAKE_CURRENT_LI
 set_tests_properties(pki_tls_mldsa65 PROPERTIES TIMEOUT 90)
 
 # Compile the production capability helper under supported and disabled profiles.
-add_library(capability_proto STATIC ../../wendy_com/src/wendy_com_msg.pb.c ../../wendy_com/src/leadership.pb.c
+add_library(capability_proto STATIC ../../wendy_com/src/wendy_com_msg.pb.c ../../wendy_com/src/wendy_com_response.c
+    ../../wendy_com/src/topology.pb.c ../../wendy_com/src/references.pb.c ../../wendy_com/src/leadership.pb.c
     ../../wendy_com/src/sensorlink.pb.c
     ../../nanopb/pb_common.c ../../nanopb/pb_decode.c ../../nanopb/pb_encode.c)
 target_include_directories(capability_proto PUBLIC ../../wendy_com/include ../../nanopb)
@@ -362,7 +363,8 @@ add_test(NAME native_agent_success COMMAND native_agent_success_test)
 
 
 add_library(native_agent_com_backend OBJECT native_agent_com_backend.c
-    ../../wendy_com/src/wendy_com_sensor.c ../../wendy_com/src/wendy_com_msg.pb.c ../../wendy_com/src/leadership.pb.c
+    ../../wendy_com/src/wendy_com_sensor.c ../../wendy_com/src/wendy_com_msg.pb.c ../../wendy_com/src/wendy_com_response.c
+    ../../wendy_com/src/topology.pb.c ../../wendy_com/src/references.pb.c ../../wendy_com/src/leadership.pb.c
     ../../wendy_com/src/sensorlink.pb.c ../../nanopb/pb_common.c
     ../../nanopb/pb_encode.c ../../nanopb/pb_decode.c)
 target_include_directories(native_agent_com_backend PRIVATE ../../wendy_com/tests/stubs stubs

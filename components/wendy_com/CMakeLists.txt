@@ -11,6 +11,9 @@ idf_component_register(
         "src/wendy_com_link.c"
         "src/wendy_com_uart.c"
         "src/wendy_com_msg.pb.c"
+        "src/wendy_com_response.c"
+        "src/topology.pb.c"
+        "src/references.pb.c"
         "src/leadership.pb.c"
         "src/sensorlink.pb.c"
     INCLUDE_DIRS

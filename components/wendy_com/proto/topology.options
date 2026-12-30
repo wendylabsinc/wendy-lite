@@ -1,0 +1,2 @@
+# Repeated fields use callbacks so a reader can bound its working set.
+wendy/mesh/topology/v1/topology.proto exclude:"wendy/mesh/refs/v1/references.proto" include:"references.pb.h"

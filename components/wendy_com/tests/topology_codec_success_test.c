@@ -60,8 +60,59 @@ static size_t operator_wire(uint8_t *wire, size_t capacity, bool longest)
     wnt_page_release(page);
     return stream.bytes_written;
 }
+static bool write_delta(pb_ostream_t *out, const pb_field_t *field, void *const *arg)
+{
+    (void)arg;
+    const uint8_t delta[] = {0x08, 0x01}; /* drop_link = 1 */
+    return pb_encode_tag_for_field(out, field) && pb_encode_string(out, delta, sizeof delta);
+}
+
+/* Go sends a watch request. A singleton edit on this stream costs two
+ * frame bytes and four bytes for its WendyComTopologyEvent wrapper. */
+static void topology_watch_interop(void)
+{
+    const uint8_t request[] = {0x08, 7, 0x8a, 2, 4, 0x18, 1, 0x12, 0};
+    WendyComCommand cmd = WendyComCommand_init_zero;
+    pb_istream_t in = pb_istream_from_buffer(request, sizeof request);
+    assert(pb_decode(&in, WendyComCommand_fields, &cmd));
+    assert(cmd.request_id == 7 && cmd.which_params == WendyComCommand_mesh_topology_tag);
+    assert(cmd.params.mesh_topology.which_scope == WendyComTopologyRequest_full_tag);
+    assert(cmd.params.mesh_topology.watch);
+
+    WendyComTopologyEvent event = WendyComTopologyEvent_init_zero;
+    event.request_id = cmd.request_id;
+    event.frame.funcs.encode = write_delta;
+    const uint8_t expected[] = {0x08, 7, 0x12, 2, 0x08, 1};
+    uint8_t wire[sizeof expected];
+    pb_ostream_t out = pb_ostream_from_buffer(wire, sizeof wire);
+    assert(pb_encode(&out, WendyComTopologyEvent_fields, &event));
+    assert(out.bytes_written == sizeof expected && !memcmp(wire, expected, sizeof expected));
+}
+
+static void topology_response_oneof(void)
+{
+    WendyComResponse response = WendyComResponse_init_zero;
+    response.which_data = WendyComResponse_mesh_topology_tag;
+    response.data.mesh_topology.funcs.encode = write_delta;
+    uint8_t bytes[16];
+    pb_ostream_t out = pb_ostream_from_buffer(bytes, sizeof bytes);
+    const uint8_t expected[] = {0x7a, 0x02, 0x08, 0x01};
+    assert(pb_encode(&out, WendyComResponse_fields, &response));
+    assert(out.bytes_written == sizeof expected && !memcmp(bytes, expected, sizeof expected));
+
+    /* A different response may precede the frame within a single merged
+     * message. Its values must never be interpreted as a callback. */
+    const uint8_t merged[] = {0x72, 0x02, 0x08, 0x01, 0x7a, 0x02, 0x08, 0x01};
+    pb_istream_t in = pb_istream_from_buffer(merged, sizeof merged);
+    assert(pb_decode(&in, WendyComResponse_fields, &response));
+    assert(response.which_data == WendyComResponse_mesh_topology_tag);
+    assert(!response.data.mesh_topology.funcs.decode);
+}
+
 int main(int argc, char **argv)
 {
+    topology_watch_interop();
+    topology_response_oneof();
     WendyComMessage message = WendyComMessage_init_zero;
     message.which_msg = WendyComMessage_response_tag;
     WendyComResponse *response = &message.msg.response;

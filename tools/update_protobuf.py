@@ -47,6 +47,16 @@ RUNTIME_FILES = [
 # (proto path, output header, output source)
 SHARED_PROTO_TARGETS = [
     (
+        "wendy/mesh/topology/v1/topology.proto",
+        "components/wendy_com/include/topology.pb.h",
+        "components/wendy_com/src/topology.pb.c",
+    ),
+    (
+        "wendy/mesh/refs/v1/references.proto",
+        "components/wendy_com/include/references.pb.h",
+        "components/wendy_com/src/references.pb.c",
+    ),
+    (
         "wendy/mesh/roles/v1/leadership.proto",
         "components/wendy_com/include/leadership.pb.h",
         "components/wendy_com/src/leadership.pb.c",
@@ -85,6 +95,22 @@ SENSORLINK_GO_PKG = (
 # generated here: no code is emitted for them, but protoc-gen-go still has to
 # know which package the generated code should import them from.
 SHARED_GO_TARGETS = [
+    (
+        ".",
+        ["wendy/mesh/topology/v1/topology.proto"],
+        "go/console/meshtopologypb/v1",
+        "github.com/wendylabsinc/wendy/go/proto/gen/meshtopologypb/v1;meshtopologypb",
+        False,
+        {},
+    ),
+    (
+        ".",
+        ["wendy/mesh/refs/v1/references.proto"],
+        "go/console/meshrefspb/v1",
+        "github.com/wendylabsinc/wendy/go/proto/gen/meshrefspb/v1;meshrefspb",
+        False,
+        {},
+    ),
     (
         ".",
         ["wendy/mesh/roles/v1/leadership.proto"],

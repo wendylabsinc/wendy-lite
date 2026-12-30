@@ -5,6 +5,7 @@
 #define PB_WENDY_COM_MSG_PB_H_INCLUDED
 #include <pb.h>
 #include "leadership.pb.h"
+#include "topology.pb.h"
 #include "sensorlink.pb.h"
 
 #if PB_PROTO_HEADER_VERSION != 40
@@ -497,6 +498,26 @@ typedef struct _WendyComBuildInfo {
 } WendyComBuildInfo;
 
 /* Command sent host -> device — the oneof variant identifies the command. */
+typedef struct _WendyComTopologyRequest {
+    pb_size_t which_scope;
+    union {
+        wendy_mesh_topology_v1_ReporterRequest direct;
+        wendy_mesh_topology_v1_GetFullLocalMeshTopologyRequest full;
+    } scope;
+    bool watch;
+} WendyComTopologyRequest;
+
+typedef struct _WendyComTopologyCancel {
+    uint32_t request_id;
+} WendyComTopologyCancel;
+
+typedef struct _WendyComTopologyEvent {
+    uint32_t request_id;
+    pb_callback_t frame;
+    /* Terminal event has no frame. */
+    WendyComResult result;
+} WendyComTopologyEvent;
+
 typedef struct _WendyComCommand {
     uint32_t request_id;
     pb_size_t which_params;
@@ -532,6 +553,8 @@ typedef struct _WendyComCommand {
         WendyComHostedCompanionOtaWriteParams hosted_companion_ota_write;
         WendyComHostedCompanionOtaEndParams hosted_companion_ota_end;
         wendy_mesh_roles_v1_ConfirmRoleRequest confirm_role;
+        WendyComTopologyRequest mesh_topology;
+        WendyComTopologyCancel mesh_topology_cancel;
     } params;
 } WendyComCommand;
 
@@ -559,6 +582,7 @@ typedef struct _WendyComResponse {
      that answers a ping without this is an older one. */
         wendylite_v1_Ping ping;
         wendy_mesh_roles_v1_ConfirmRoleResponse confirm_role;
+        pb_callback_t mesh_topology;
     } data;
 } WendyComResponse;
 
@@ -570,6 +594,7 @@ typedef struct _WendyComEvent {
         WendyComConsoleBegin console_begin;
         WendyComConsoleData console_data;
         WendyComConsoleEnd console_end;
+        WendyComTopologyEvent mesh_topology;
     } data;
 } WendyComEvent;
 
@@ -730,6 +755,10 @@ extern "C" {
 
 
 
+
+#define WendyComTopologyEvent_result_ENUMTYPE WendyComResult
+
+
 #define WendyComResponse_result_ENUMTYPE WendyComResult
 
 
@@ -791,6 +820,9 @@ extern "C" {
 #define WendyComDeviceInfo_init_default          {{{NULL}, NULL}, {{NULL}, NULL}, {{NULL}, NULL}, {{NULL}, NULL}, 0, 0, {{NULL}, NULL}}
 #define WendyComGetBuildInfoParams_init_default  {0}
 #define WendyComBuildInfo_init_default           {{{NULL}, NULL}, {{NULL}, NULL}, {{NULL}, NULL}}
+#define WendyComTopologyRequest_init_default     {0, {wendy_mesh_topology_v1_ReporterRequest_init_default}, 0}
+#define WendyComTopologyCancel_init_default      {0}
+#define WendyComTopologyEvent_init_default       {0, {{NULL}, NULL}, _WendyComResult_MIN}
 #define WendyComCommand_init_default             {0, 0, {WendyComPingParams_init_default}}
 #define WendyComResponse_init_default            {0, _WendyComResult_MIN, 0, {WendyComDeviceIdentity_init_default}}
 #define WendyComEvent_init_default               {0, 0, {WendyComConsoleBegin_init_default}}
@@ -849,6 +881,9 @@ extern "C" {
 #define WendyComDeviceInfo_init_zero             {{{NULL}, NULL}, {{NULL}, NULL}, {{NULL}, NULL}, {{NULL}, NULL}, 0, 0, {{NULL}, NULL}}
 #define WendyComGetBuildInfoParams_init_zero     {0}
 #define WendyComBuildInfo_init_zero              {{{NULL}, NULL}, {{NULL}, NULL}, {{NULL}, NULL}}
+#define WendyComTopologyRequest_init_zero        {0, {wendy_mesh_topology_v1_ReporterRequest_init_zero}, 0}
+#define WendyComTopologyCancel_init_zero         {0}
+#define WendyComTopologyEvent_init_zero          {0, {{NULL}, NULL}, _WendyComResult_MIN}
 #define WendyComCommand_init_zero                {0, 0, {WendyComPingParams_init_zero}}
 #define WendyComResponse_init_zero               {0, _WendyComResult_MIN, 0, {WendyComDeviceIdentity_init_zero}}
 #define WendyComEvent_init_zero                  {0, 0, {WendyComConsoleBegin_init_zero}}
@@ -1016,6 +1051,13 @@ extern "C" {
 #define WendyComBuildInfo_os_version_tag         1
 #define WendyComBuildInfo_build_profile_tag      2
 #define WendyComBuildInfo_build_tool_tag         3
+#define WendyComTopologyRequest_direct_tag       1
+#define WendyComTopologyRequest_full_tag         2
+#define WendyComTopologyRequest_watch_tag        3
+#define WendyComTopologyCancel_request_id_tag    1
+#define WendyComTopologyEvent_request_id_tag     1
+#define WendyComTopologyEvent_frame_tag          2
+#define WendyComTopologyEvent_result_tag         3
 #define WendyComCommand_request_id_tag           1
 #define WendyComCommand_ping_tag                 2
 #define WendyComCommand_reboot_tag               3
@@ -1048,6 +1090,8 @@ extern "C" {
 #define WendyComCommand_hosted_companion_ota_write_tag 30
 #define WendyComCommand_hosted_companion_ota_end_tag 31
 #define WendyComCommand_confirm_role_tag         32
+#define WendyComCommand_mesh_topology_tag        33
+#define WendyComCommand_mesh_topology_cancel_tag 34
 #define WendyComResponse_request_id_tag          1
 #define WendyComResponse_result_tag              2
 #define WendyComResponse_device_identity_tag     3
@@ -1062,10 +1106,12 @@ extern "C" {
 #define WendyComResponse_hosted_companion_tag    12
 #define WendyComResponse_ping_tag                13
 #define WendyComResponse_confirm_role_tag        14
+#define WendyComResponse_mesh_topology_tag       15
 #define WendyComEvent_event_id_tag               1
 #define WendyComEvent_console_begin_tag          2
 #define WendyComEvent_console_data_tag           3
 #define WendyComEvent_console_end_tag            4
+#define WendyComEvent_mesh_topology_tag          5
 #define WendyComChannelError_reason_tag          1
 #define WendyComChannelState_open_tag            1
 #define WendyComChannelState_close_tag           2
@@ -1454,6 +1500,28 @@ X(a, CALLBACK, SINGULAR, STRING,   build_tool,        3)
 #define WendyComBuildInfo_CALLBACK pb_default_field_callback
 #define WendyComBuildInfo_DEFAULT NULL
 
+#define WendyComTopologyRequest_FIELDLIST(X, a) \
+X(a, STATIC,   ONEOF,    MESSAGE,  (scope,direct,scope.direct),   1) \
+X(a, STATIC,   ONEOF,    MESSAGE,  (scope,full,scope.full),   2) \
+X(a, STATIC,   SINGULAR, BOOL,     watch,             3)
+#define WendyComTopologyRequest_CALLBACK NULL
+#define WendyComTopologyRequest_DEFAULT NULL
+#define WendyComTopologyRequest_scope_direct_MSGTYPE wendy_mesh_topology_v1_ReporterRequest
+#define WendyComTopologyRequest_scope_full_MSGTYPE wendy_mesh_topology_v1_GetFullLocalMeshTopologyRequest
+
+#define WendyComTopologyCancel_FIELDLIST(X, a) \
+X(a, STATIC,   SINGULAR, UINT32,   request_id,        1)
+#define WendyComTopologyCancel_CALLBACK NULL
+#define WendyComTopologyCancel_DEFAULT NULL
+
+#define WendyComTopologyEvent_FIELDLIST(X, a) \
+X(a, STATIC,   SINGULAR, UINT32,   request_id,        1) \
+X(a, CALLBACK, OPTIONAL, MESSAGE,  frame,             2) \
+X(a, STATIC,   SINGULAR, UENUM,    result,            3)
+#define WendyComTopologyEvent_CALLBACK pb_default_field_callback
+#define WendyComTopologyEvent_DEFAULT NULL
+#define WendyComTopologyEvent_frame_MSGTYPE wendy_mesh_topology_v1_TopologyFrame
+
 #define WendyComCommand_FIELDLIST(X, a) \
 X(a, STATIC,   SINGULAR, UINT32,   request_id,        1) \
 X(a, STATIC,   ONEOF,    MESSAGE,  (params,ping,params.ping),   2) \
@@ -1486,7 +1554,9 @@ X(a, STATIC,   ONEOF,    MESSAGE,  (params,get_hosted_companion,params.get_hoste
 X(a, STATIC,   ONEOF,    MESSAGE,  (params,hosted_companion_ota_begin,params.hosted_companion_ota_begin),  29) \
 X(a, STATIC,   ONEOF,    MESSAGE,  (params,hosted_companion_ota_write,params.hosted_companion_ota_write),  30) \
 X(a, STATIC,   ONEOF,    MESSAGE,  (params,hosted_companion_ota_end,params.hosted_companion_ota_end),  31) \
-X(a, STATIC,   ONEOF,    MESSAGE,  (params,confirm_role,params.confirm_role),  32)
+X(a, STATIC,   ONEOF,    MESSAGE,  (params,confirm_role,params.confirm_role),  32) \
+X(a, STATIC,   ONEOF,    MESSAGE,  (params,mesh_topology,params.mesh_topology),  33) \
+X(a, STATIC,   ONEOF,    MESSAGE,  (params,mesh_topology_cancel,params.mesh_topology_cancel),  34)
 #define WendyComCommand_CALLBACK NULL
 #define WendyComCommand_DEFAULT NULL
 #define WendyComCommand_params_ping_MSGTYPE WendyComPingParams
@@ -1520,6 +1590,8 @@ X(a, STATIC,   ONEOF,    MESSAGE,  (params,confirm_role,params.confirm_role),  3
 #define WendyComCommand_params_hosted_companion_ota_write_MSGTYPE WendyComHostedCompanionOtaWriteParams
 #define WendyComCommand_params_hosted_companion_ota_end_MSGTYPE WendyComHostedCompanionOtaEndParams
 #define WendyComCommand_params_confirm_role_MSGTYPE wendy_mesh_roles_v1_ConfirmRoleRequest
+#define WendyComCommand_params_mesh_topology_MSGTYPE WendyComTopologyRequest
+#define WendyComCommand_params_mesh_topology_cancel_MSGTYPE WendyComTopologyCancel
 
 #define WendyComResponse_FIELDLIST(X, a) \
 X(a, STATIC,   SINGULAR, UINT32,   request_id,        1) \
@@ -1535,8 +1607,10 @@ X(a, STATIC,   ONEOF,    MESSAGE,  (data,bluetooth_power,data.bluetooth_power), 
 X(a, STATIC,   ONEOF,    MESSAGE,  (data,build_info,data.build_info),  11) \
 X(a, STATIC,   ONEOF,    MESSAGE,  (data,hosted_companion,data.hosted_companion),  12) \
 X(a, STATIC,   ONEOF,    MESSAGE,  (data,ping,data.ping),  13) \
-X(a, STATIC,   ONEOF,    MESSAGE,  (data,confirm_role,data.confirm_role),  14)
-#define WendyComResponse_CALLBACK NULL
+X(a, STATIC,   ONEOF,    MESSAGE,  (data,confirm_role,data.confirm_role),  14) \
+X(a, CALLBACK, ONEOF,    MESSAGE,  (data,mesh_topology,data.mesh_topology),  15)
+extern bool wcom_response_field(pb_istream_t *istream, pb_ostream_t *ostream, const pb_field_t *field);
+#define WendyComResponse_CALLBACK wcom_response_field
 #define WendyComResponse_DEFAULT NULL
 #define WendyComResponse_data_device_identity_MSGTYPE WendyComDeviceIdentity
 #define WendyComResponse_data_device_info_MSGTYPE WendyComDeviceInfo
@@ -1550,17 +1624,20 @@ X(a, STATIC,   ONEOF,    MESSAGE,  (data,confirm_role,data.confirm_role),  14)
 #define WendyComResponse_data_hosted_companion_MSGTYPE WendyComHostedCompanionInfo
 #define WendyComResponse_data_ping_MSGTYPE wendylite_v1_Ping
 #define WendyComResponse_data_confirm_role_MSGTYPE wendy_mesh_roles_v1_ConfirmRoleResponse
+#define WendyComResponse_data_mesh_topology_MSGTYPE wendy_mesh_topology_v1_TopologyFrame
 
 #define WendyComEvent_FIELDLIST(X, a) \
 X(a, STATIC,   SINGULAR, UINT32,   event_id,          1) \
 X(a, STATIC,   ONEOF,    MESSAGE,  (data,console_begin,data.console_begin),   2) \
 X(a, STATIC,   ONEOF,    MESSAGE,  (data,console_data,data.console_data),   3) \
-X(a, STATIC,   ONEOF,    MESSAGE,  (data,console_end,data.console_end),   4)
+X(a, STATIC,   ONEOF,    MESSAGE,  (data,console_end,data.console_end),   4) \
+X(a, STATIC,   ONEOF,    MESSAGE,  (data,mesh_topology,data.mesh_topology),   5)
 #define WendyComEvent_CALLBACK NULL
 #define WendyComEvent_DEFAULT NULL
 #define WendyComEvent_data_console_begin_MSGTYPE WendyComConsoleBegin
 #define WendyComEvent_data_console_data_MSGTYPE WendyComConsoleData
 #define WendyComEvent_data_console_end_MSGTYPE WendyComConsoleEnd
+#define WendyComEvent_data_mesh_topology_MSGTYPE WendyComTopologyEvent
 
 #define WendyComOpenChannel_FIELDLIST(X, a) \
 
@@ -1670,6 +1747,9 @@ extern const pb_msgdesc_t WendyComConsoleEnd_msg;
 extern const pb_msgdesc_t WendyComDeviceInfo_msg;
 extern const pb_msgdesc_t WendyComGetBuildInfoParams_msg;
 extern const pb_msgdesc_t WendyComBuildInfo_msg;
+extern const pb_msgdesc_t WendyComTopologyRequest_msg;
+extern const pb_msgdesc_t WendyComTopologyCancel_msg;
+extern const pb_msgdesc_t WendyComTopologyEvent_msg;
 extern const pb_msgdesc_t WendyComCommand_msg;
 extern const pb_msgdesc_t WendyComResponse_msg;
 extern const pb_msgdesc_t WendyComEvent_msg;
@@ -1730,6 +1810,9 @@ extern const pb_msgdesc_t WendyComMessage_msg;
 #define WendyComDeviceInfo_fields &WendyComDeviceInfo_msg
 #define WendyComGetBuildInfoParams_fields &WendyComGetBuildInfoParams_msg
 #define WendyComBuildInfo_fields &WendyComBuildInfo_msg
+#define WendyComTopologyRequest_fields &WendyComTopologyRequest_msg
+#define WendyComTopologyCancel_fields &WendyComTopologyCancel_msg
+#define WendyComTopologyEvent_fields &WendyComTopologyEvent_msg
 #define WendyComCommand_fields &WendyComCommand_msg
 #define WendyComResponse_fields &WendyComResponse_msg
 #define WendyComEvent_fields &WendyComEvent_msg
@@ -1753,6 +1836,7 @@ extern const pb_msgdesc_t WendyComMessage_msg;
 /* WendyComConsoleData_size depends on runtime parameters */
 /* WendyComDeviceInfo_size depends on runtime parameters */
 /* WendyComBuildInfo_size depends on runtime parameters */
+/* WendyComTopologyEvent_size depends on runtime parameters */
 /* WendyComCommand_size depends on runtime parameters */
 /* WendyComResponse_size depends on runtime parameters */
 /* WendyComEvent_size depends on runtime parameters */
@@ -1802,6 +1886,8 @@ extern const pb_msgdesc_t WendyComMessage_msg;
 #define WendyComRebootParams_size                8
 #define WendyComService_size                     6
 #define WendyComSyncTimeResult_size              13
+#define WendyComTopologyCancel_size              6
+#define WendyComTopologyRequest_size             15
 
 #ifdef __cplusplus
 } /* extern "C" */

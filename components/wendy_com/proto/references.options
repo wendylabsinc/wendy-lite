@@ -1,0 +1,3 @@
+# Retain only the fixed installation ID. Device UUID lists and operator names
+# are decoded by application callbacks under the receiver's memory budget.
+wendy.mesh.refs.v1.Operator.installation_uuid max_size:16
