@@ -249,6 +249,9 @@ void wendy_pki_net_dispose(struct wendy_pki_net_setup *);
  * Preparation releases the private identity lock before any network wait. */
 struct wendy_pki_agent_setup;
 struct wendy_pki_agent_info {
+    /* Set only for a canonical device UUID authenticated by this handshake. */
+    bool has_device;
+    uint8_t device[16];
     enum wendy_peer_role role;
     uint64_t config_generation;
     int64_t session_deadline_us;

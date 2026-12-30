@@ -198,7 +198,7 @@ add_test(NAME pki_tls_mldsa65 COMMAND "${GO_EXECUTABLE}" run "${CMAKE_CURRENT_LI
 set_tests_properties(pki_tls_mldsa65 PROPERTIES TIMEOUT 90)
 
 # Compile the production capability helper under supported and disabled profiles.
-add_library(capability_proto STATIC ../../wendy_com/src/wendy_com_msg.pb.c
+add_library(capability_proto STATIC ../../wendy_com/src/wendy_com_msg.pb.c ../../wendy_com/src/leadership.pb.c
     ../../wendy_com/src/sensorlink.pb.c
     ../../nanopb/pb_common.c ../../nanopb/pb_decode.c ../../nanopb/pb_encode.c)
 target_include_directories(capability_proto PUBLIC ../../wendy_com/include ../../nanopb)
@@ -362,7 +362,7 @@ add_test(NAME native_agent_success COMMAND native_agent_success_test)
 
 
 add_library(native_agent_com_backend OBJECT native_agent_com_backend.c
-    ../../wendy_com/src/wendy_com_sensor.c ../../wendy_com/src/wendy_com_msg.pb.c
+    ../../wendy_com/src/wendy_com_sensor.c ../../wendy_com/src/wendy_com_msg.pb.c ../../wendy_com/src/leadership.pb.c
     ../../wendy_com/src/sensorlink.pb.c ../../nanopb/pb_common.c
     ../../nanopb/pb_encode.c ../../nanopb/pb_decode.c)
 target_include_directories(native_agent_com_backend PRIVATE ../../wendy_com/tests/stubs stubs
@@ -572,3 +572,21 @@ foreach(role client server pair leaf-server leaf-server-issued leaf-server-twin 
         "${CMAKE_CURRENT_LIST_DIR}/resumption_interop_driver.go" "$<TARGET_FILE:resumption_interop_test>" mldsa65 ${role})
     set_tests_properties(pki_ble_resumption_${role} PROPERTIES TIMEOUT 90)
 endforeach()
+
+# These three fixtures exercise the production VIP actor without starting the
+# role service. Its transport has a separate framed-IO fixture below.
+foreach(target app_actor_success_test operator_app_composed_test app_halfclose_composed_test)
+    target_sources(${target} PRIVATE ../../wendy_net_peer/tests/role_transport_stub.c)
+endforeach()
+add_executable(role_transport_test ../../wendy_net_peer/tests/role_transport_test.c
+    ../../wendy_net_peer/src/role_transport.c ../../wendy_net_peer/src/protocol.c
+    ../../wendy_net_peer/src/binary.c ../../wendy_net_common/src/binary.c
+    ../../wendy_com/src/leadership.pb.c
+    ../../nanopb/pb_common.c ../../nanopb/pb_encode.c ../../nanopb/pb_decode.c)
+target_include_directories(role_transport_test PRIVATE ../../wendy_net_peer/include
+    ../../wendy_net_peer/src ../../wendy_net_common/include ../../wendy_com/include
+    ../include stubs ../../wendy_conf/include ../../nanopb)
+target_compile_options(role_transport_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+target_link_libraries(role_transport_test PRIVATE Threads::Threads)
+add_test(NAME role_transport COMMAND role_transport_test)
+set_tests_properties(role_transport PROPERTIES TIMEOUT 10)

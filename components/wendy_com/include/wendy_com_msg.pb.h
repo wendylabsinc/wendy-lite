@@ -4,6 +4,7 @@
 #ifndef PB_WENDY_COM_MSG_PB_H_INCLUDED
 #define PB_WENDY_COM_MSG_PB_H_INCLUDED
 #include <pb.h>
+#include "leadership.pb.h"
 #include "sensorlink.pb.h"
 
 #if PB_PROTO_HEADER_VERSION != 40
@@ -469,9 +470,9 @@ typedef struct _WendyComDeviceInfo {
     pb_callback_t target;
     bool wasm_app_support;
     bool native_app_support;
-    /* Board identifier, e.g. "esp32c6_generic" or "esp32s3_seeed_xiao_native".
- Empty when the board is not known, which is typically the case when
- wendy-lite is compiled and flashed manually. */
+    /* Board identifier, e.g. "seeed_xiao" or "esp32c6_devkit_c_1_n8".
+ "custom" when the firmware was built for custom hardware, not for a
+ known board. Empty when the board is not known. */
     pb_callback_t board;
 } WendyComDeviceInfo;
 
@@ -530,6 +531,7 @@ typedef struct _WendyComCommand {
         WendyComHostedCompanionOtaBeginParams hosted_companion_ota_begin;
         WendyComHostedCompanionOtaWriteParams hosted_companion_ota_write;
         WendyComHostedCompanionOtaEndParams hosted_companion_ota_end;
+        wendy_mesh_roles_v1_ConfirmRoleRequest confirm_role;
     } params;
 } WendyComCommand;
 
@@ -556,6 +558,7 @@ typedef struct _WendyComResponse {
      own send and receive times, as wendylite.v1.Ping describes. A device
      that answers a ping without this is an older one. */
         wendylite_v1_Ping ping;
+        wendy_mesh_roles_v1_ConfirmRoleResponse confirm_role;
     } data;
 } WendyComResponse;
 
@@ -1044,6 +1047,7 @@ extern "C" {
 #define WendyComCommand_hosted_companion_ota_begin_tag 29
 #define WendyComCommand_hosted_companion_ota_write_tag 30
 #define WendyComCommand_hosted_companion_ota_end_tag 31
+#define WendyComCommand_confirm_role_tag         32
 #define WendyComResponse_request_id_tag          1
 #define WendyComResponse_result_tag              2
 #define WendyComResponse_device_identity_tag     3
@@ -1057,6 +1061,7 @@ extern "C" {
 #define WendyComResponse_build_info_tag          11
 #define WendyComResponse_hosted_companion_tag    12
 #define WendyComResponse_ping_tag                13
+#define WendyComResponse_confirm_role_tag        14
 #define WendyComEvent_event_id_tag               1
 #define WendyComEvent_console_begin_tag          2
 #define WendyComEvent_console_data_tag           3
@@ -1480,7 +1485,8 @@ X(a, STATIC,   ONEOF,    MESSAGE,  (params,get_build_info,params.get_build_info)
 X(a, STATIC,   ONEOF,    MESSAGE,  (params,get_hosted_companion,params.get_hosted_companion),  28) \
 X(a, STATIC,   ONEOF,    MESSAGE,  (params,hosted_companion_ota_begin,params.hosted_companion_ota_begin),  29) \
 X(a, STATIC,   ONEOF,    MESSAGE,  (params,hosted_companion_ota_write,params.hosted_companion_ota_write),  30) \
-X(a, STATIC,   ONEOF,    MESSAGE,  (params,hosted_companion_ota_end,params.hosted_companion_ota_end),  31)
+X(a, STATIC,   ONEOF,    MESSAGE,  (params,hosted_companion_ota_end,params.hosted_companion_ota_end),  31) \
+X(a, STATIC,   ONEOF,    MESSAGE,  (params,confirm_role,params.confirm_role),  32)
 #define WendyComCommand_CALLBACK NULL
 #define WendyComCommand_DEFAULT NULL
 #define WendyComCommand_params_ping_MSGTYPE WendyComPingParams
@@ -1513,6 +1519,7 @@ X(a, STATIC,   ONEOF,    MESSAGE,  (params,hosted_companion_ota_end,params.hoste
 #define WendyComCommand_params_hosted_companion_ota_begin_MSGTYPE WendyComHostedCompanionOtaBeginParams
 #define WendyComCommand_params_hosted_companion_ota_write_MSGTYPE WendyComHostedCompanionOtaWriteParams
 #define WendyComCommand_params_hosted_companion_ota_end_MSGTYPE WendyComHostedCompanionOtaEndParams
+#define WendyComCommand_params_confirm_role_MSGTYPE wendy_mesh_roles_v1_ConfirmRoleRequest
 
 #define WendyComResponse_FIELDLIST(X, a) \
 X(a, STATIC,   SINGULAR, UINT32,   request_id,        1) \
@@ -1527,7 +1534,8 @@ X(a, STATIC,   ONEOF,    MESSAGE,  (data,net_topology,data.net_topology),   9) \
 X(a, STATIC,   ONEOF,    MESSAGE,  (data,bluetooth_power,data.bluetooth_power),  10) \
 X(a, STATIC,   ONEOF,    MESSAGE,  (data,build_info,data.build_info),  11) \
 X(a, STATIC,   ONEOF,    MESSAGE,  (data,hosted_companion,data.hosted_companion),  12) \
-X(a, STATIC,   ONEOF,    MESSAGE,  (data,ping,data.ping),  13)
+X(a, STATIC,   ONEOF,    MESSAGE,  (data,ping,data.ping),  13) \
+X(a, STATIC,   ONEOF,    MESSAGE,  (data,confirm_role,data.confirm_role),  14)
 #define WendyComResponse_CALLBACK NULL
 #define WendyComResponse_DEFAULT NULL
 #define WendyComResponse_data_device_identity_MSGTYPE WendyComDeviceIdentity
@@ -1541,6 +1549,7 @@ X(a, STATIC,   ONEOF,    MESSAGE,  (data,ping,data.ping),  13)
 #define WendyComResponse_data_build_info_MSGTYPE WendyComBuildInfo
 #define WendyComResponse_data_hosted_companion_MSGTYPE WendyComHostedCompanionInfo
 #define WendyComResponse_data_ping_MSGTYPE wendylite_v1_Ping
+#define WendyComResponse_data_confirm_role_MSGTYPE wendy_mesh_roles_v1_ConfirmRoleResponse
 
 #define WendyComEvent_FIELDLIST(X, a) \
 X(a, STATIC,   SINGULAR, UINT32,   event_id,          1) \

@@ -5,6 +5,7 @@
 #include <string.h>
 #include <arpa/inet.h>
 #include "wendy_com_agent.h"
+#include "wendy_com_role.h"
 #include "wendy_com_link.h"
 #include "wendy_com_usb_mesh.h"
 #include "wendy_com_cmd.h"
@@ -425,11 +426,14 @@ static void _process_command(struct _agent_link *link, const WendyComCommand *cm
 
     ESP_LOGI(TAG, "link %d received cmd id %d", link->link_id, cmd->request_id);
 
-    /* Device peers can only consume SensorLink, and ping to place its frames'
-     * ts_us on their own clock. Keep an explicit allowlist so new management
-     * commands remain forbidden without policy changes. */
+    /* Only a routed authenticated device has an identity for peer methods.
+     * A SensorLink session cannot use them. No device inherits management. */
+    uint8_t peer[16];
+    bool mesh = wcom_link_mesh_device(link->link_id, peer);
     if (link->permission != WCOM_LINK_PERMISSION_FULL &&
-        !(link->permission == WCOM_LINK_PERMISSION_SENSOR_ONLY &&
+        !(mesh && cmd->which_params == WendyComCommand_confirm_role_tag) &&
+        !((link->permission == WCOM_LINK_PERMISSION_SENSOR_ONLY ||
+           link->permission == WCOM_LINK_PERMISSION_MESH_DEVICE) &&
           (cmd->which_params == WendyComCommand_ping_tag ||
            cmd->which_params == WendyComCommand_sensor_link_get_manifest_tag ||
            cmd->which_params == WendyComCommand_sensor_link_subscribe_tag ||
@@ -465,6 +469,20 @@ static void _process_command(struct _agent_link *link, const WendyComCommand *cm
         return;
     }
     switch (cmd->which_params) {
+    case WendyComCommand_confirm_role_tag: {
+        const struct wcom_net_delegate *net = wcom_cmd_net_delegate();
+        const wendy_mesh_roles_v1_ConfirmRoleRequest *q = &cmd->params.confirm_role;
+        wcom_role_name role;
+        if (!mesh || !net || !net->confirm_role || !q->run || !wcom_read_role(&q->role, role)) {
+            resp->result = WendyComResult_WENDY_COM_RESULT_BAD_STATE;
+            break;
+        }
+        resp->which_data = WendyComResponse_confirm_role_tag;
+        resp->data.confirm_role.ready =
+            net->confirm_role(role, q->run, &resp->data.confirm_role.established);
+        resp->result = WendyComResult_WENDY_COM_RESULT_OK;
+        break;
+    }
     case WendyComCommand_net_topology_tag:
         resp->which_data = WendyComResponse_net_topology_tag;
         resp->result = wcom_cmd_net_topology(&cmd->params.net_topology, &resp->data.net_topology);

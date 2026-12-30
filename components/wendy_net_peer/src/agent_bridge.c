@@ -2,6 +2,7 @@
 #include "wendy_net_alloc.h"
 #include "actor_driver.h"
 #include <stddef.h>
+#include <string.h>
 #include <stdatomic.h>
 #include <assert.h>
 
@@ -15,6 +16,7 @@ struct wnab_bridge {
     atomic_uint barrier_token;
     void (*barrier_done)(uint32_t);
     enum wcom_link_permission permission;
+    uint8_t device[16];
     wendy_net_memory_scope_t scope;
     struct wnap_ring incoming, outgoing;
     uint8_t bytes[];
@@ -115,7 +117,16 @@ void wnab_output_drained(struct wnab_bridge *b, uint32_t token)
                      &b->barrier_token, &token, 0, memory_order_acq_rel, memory_order_acquire))
         b->barrier_done(token);
 }
+static bool mesh_device(void *ctx, uint8_t device[16])
+{
+    struct wnab_bridge *b = ctx;
+    if (b->permission != WCOM_LINK_PERMISSION_MESH_DEVICE || atomic_load(&b->closing))
+        return false;
+    memcpy(device, b->device, 16);
+    return true;
+}
 static const struct wcom_stream_ops operations = {.read = read_plain,
+                                                  .mesh_device = mesh_device,
                                                   .write = write_plain,
                                                   .wakeup_fd = wake_fd,
                                                   .can_read = can_read,
@@ -171,10 +182,12 @@ static void close_link(struct wcom_operation *operation)
         wcom_close(b->link); /* interruption releases the link lease */
     release(b);              /* Queued close operation lease. */
 }
-struct wnab_bridge *wnab_open(enum wcom_link_permission permission, unsigned capacity)
+static struct wnab_bridge *open_bridge(enum wcom_link_permission permission, unsigned capacity,
+                                       const uint8_t *device)
 {
     if (!capacity || capacity > 65535 || wcom_core_wakeup_fd() < 0 ||
-        (permission != WCOM_LINK_PERMISSION_FULL && permission != WCOM_LINK_PERMISSION_SENSOR_ONLY))
+        (permission != WCOM_LINK_PERMISSION_FULL && permission != WCOM_LINK_PERMISSION_SENSOR_ONLY &&
+         !(permission == WCOM_LINK_PERMISSION_MESH_DEVICE && device)))
         return NULL;
     struct wnab_bridge *b = wendy_net_calloc(1, sizeof *b + 2 * ((size_t)capacity + 1));
     if (!b)
@@ -185,6 +198,8 @@ struct wnab_bridge *wnab_open(enum wcom_link_permission permission, unsigned cap
     atomic_init(&b->barrier_token, 0);
     b->link = -1;
     b->permission = permission;
+    if (device)
+        memcpy(b->device, device, 16);
     b->scope = wendy_net_memory_scope_current();
     wnap_init(&b->incoming, b->bytes, capacity);
     wnap_init(&b->outgoing, b->bytes + capacity + 1, capacity);
@@ -193,6 +208,14 @@ struct wnab_bridge *wnab_open(enum wcom_link_permission permission, unsigned cap
     atomic_fetch_add(&live, 1);
     wcom_core_exec(&b->add);
     return b;
+}
+struct wnab_bridge *wnab_open(enum wcom_link_permission permission, unsigned capacity)
+{
+    return open_bridge(permission, capacity, NULL);
+}
+struct wnab_bridge *wnab_open_device(const uint8_t device[16], unsigned capacity)
+{
+    return open_bridge(WCOM_LINK_PERMISSION_MESH_DEVICE, capacity, device);
 }
 struct wnap_ring *wnab_incoming(struct wnab_bridge *b)
 {

@@ -29,6 +29,7 @@ enum wcom_link_permission {
     WCOM_LINK_PERMISSION_NONE = 0,
     WCOM_LINK_PERMISSION_FULL,
     WCOM_LINK_PERMISSION_SENSOR_ONLY,
+    WCOM_LINK_PERMISSION_MESH_DEVICE,
 };
 
 struct wcom_rx_chunk;
@@ -148,6 +149,8 @@ struct wcom_stream_ops {
     /* Optional paired hooks, using the same transport context. */
     void *(*allocate_buffer)(void *ctx, size_t size);
     void (*free_buffer)(void *ctx, void *buffer);
+    /* Only the authenticated native mesh bridge supplies this callback. */
+    bool (*mesh_device)(void *ctx, uint8_t device[16]);
     /* Optional transport fence after a complete management response was
      * accepted. The provider calls done exactly once after its buffered
      * plaintext/ciphertext drains, or when the transport retires. */
@@ -181,6 +184,8 @@ int wcom_add_routed_socket_link_with_permission(const struct wcom_stream_ops *op
                          wcom_interruption_handler_t interruption_handler,
                          enum wcom_link_permission permission);
 bool wcom_link_is_local(int link_id);
+/* WendyCom thread only. Identity comes solely from the routed TLS handshake. */
+bool wcom_link_mesh_device(int link_id, uint8_t device[16]);
 /* Complete SensorData message budget, including WendyCom framing. Direct
  * sockets retain 10 KiB; BLE streams and routed connections use 1 KiB because
  * their path can contain BLE. This is local transport state, not a peer hint.

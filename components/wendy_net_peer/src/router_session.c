@@ -6,6 +6,7 @@
  * scheduling and indirect certificate fetching are integrated separately.
  */
 #include "router_session.h"
+#include "roles_internal.h"
 #include "wendy_com_msg.pb.h"
 #include "topology_record.h"
 #include "catalog_node.h"
@@ -101,7 +102,9 @@ struct wnrs_node {
     uint64_t endpoint_request_supplier;
     uint8_t endpoint_request_device[16];
 #if ESP_PLATFORM
+    int64_t roles_at;
     struct route_signature {
+        uint64_t role_revision;
         struct wncrypto_job *job;
         struct wncrypto_signature completed;
         struct wn_origin origin;
@@ -358,19 +361,21 @@ static int publish(void *ctx, const struct wn_origin *origin, int64_t now, int64
             node->signing = NULL;
             return 1;
         }
+        struct wn_role roles[WN_ROLE_MAX];
+        size_t count = wn_roles_snapshot(roles, &node->signing->role_revision);
         int size = -1;
         if (wnsc_services_write(node->catalog, array, (size_t)array_size + 1) == array_size)
-            size = wn_manifest_services_write(
+            size = wn_manifest_roles_write(
                 node->core.directory.self, origin, revision, now, node->signing->expires,
                 CONFIG_WENDY_SERVER_PORT, wendy_net_app_ready() ? 43022 : 0, name,
-                wcom_cmd_sensor_link_available(), array, (size_t)array_size, NULL, 0);
+                wcom_cmd_sensor_link_available(), array, (size_t)array_size, roles, count, NULL, 0);
         node->signing->body = size > 0 ? wendy_net_malloc((size_t)size + 1) : NULL;
         int written =
             node->signing->body
-                ? wn_manifest_services_write(
+                ? wn_manifest_roles_write(
                       node->core.directory.self, origin, revision, now, node->signing->expires,
                       CONFIG_WENDY_SERVER_PORT, wendy_net_app_ready() ? 43022 : 0, name,
-                      wcom_cmd_sensor_link_available(), array, (size_t)array_size,
+                      wcom_cmd_sensor_link_available(), array, (size_t)array_size, roles, count,
                       node->signing->body, (size_t)size + 1)
                 : -1;
         wendy_net_free(array);
@@ -397,7 +402,8 @@ static int publish(void *ctx, const struct wn_origin *origin, int64_t now, int64
                              principal, body, (size_t)n, &signature, &sig_size);
     if (signed_result)
         return signed_result;
-    if (node->signing->origin.router_id != origin->router_id ||
+    if (!wn_roles_current(node->signing->role_revision) ||
+        node->signing->origin.router_id != origin->router_id ||
         node->signing->origin.seqno != origin->seqno ||
         node->signing->deadline_us <= monotonic) {
         wncrypto_signature_clear(&node->signing->completed);
@@ -482,6 +488,7 @@ static int publish(void *ctx, const struct wn_origin *origin, int64_t now, int64
     node->own_cached = true;
     node->own_deadline_us = deadline;
 #if ESP_PLATFORM
+    wn_roles_commit(node->signing->role_revision);
     wnsc_manifest_committed(node->catalog, node->signing->revision, node->signing->issued,
                             node->signing->expires, deadline);
     wncrypto_signature_clear(&node->signing->completed);
@@ -1766,6 +1773,9 @@ static void node_free(struct wnrs_node *node)
     if (!node)
         return;
     drop_uploads(node, 0);
+#if ESP_PLATFORM
+    (void)wn_roles_shutdown();
+#endif
     wncd_close(&node->certificate_read);
 #if ESP_PLATFORM
     if (node->signing) {
@@ -2700,6 +2710,10 @@ int64_t wnrs_node_deadline(const struct wnrs_node *node)
         return INT64_MAX;
     int64_t now = esp_timer_get_time();
     int64_t deadline = node->own_cached ? node->own_deadline_us : INT64_MAX;
+#if ESP_PLATFORM
+    if (node->roles_at < deadline)
+        deadline = node->roles_at;
+#endif
     int64_t next = wnd_next_deadline(&node->core.directory, now);
     if (next < deadline)
         deadline = next;
@@ -2737,6 +2751,15 @@ int wnrs_poll_effects(struct wnrs_node *node)
     wne_reap(&node->core.endpoints, now);
     wno_expire(node->core.operators, now);
     wnsc_prune(node->catalog, now);
+#if ESP_PLATFORM
+    if (now >= node->roles_at) {
+        bool authorised = wendy_pki_mesh_identity_current(&node->clock, now) &&
+                          (!node->sessions || node->own_cached);
+        wn_roles_tick(&node->core, now, authorised,
+                      node->sessions ? node->own_deadline_us : INT64_MAX);
+        node->roles_at = now + 500000;
+    }
+#endif
     const struct wendy_pki_mesh_public_index *index = &node->certificates.baseline_index;
     const struct wncd_reader *read = &node->certificate_read;
     bool current = wendy_pki_mesh_public_index_current(index, &node->clock) &&

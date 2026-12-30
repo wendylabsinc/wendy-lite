@@ -2,6 +2,7 @@
 #include "espnow_carrier.h"
 #include "wendy_net_espnow_hosted.h"
 #include "topology_record.h"
+#include "wendy_net_roles.h"
 #if CONFIG_WENDY_NET_BLE
 #include "wendy_ble_mesh.h"
 #endif
@@ -443,6 +444,7 @@ esp_err_t wn_settings_init(void)
             .get = get,
             .set = set,
             .reply_complete = reply_complete,
+            .confirm_role = wn_role_confirm,
             .topology = topology,
             .topology_release = wnt_page_release,
         };

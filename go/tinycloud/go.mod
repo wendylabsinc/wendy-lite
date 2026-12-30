@@ -11,6 +11,7 @@ require (
 )
 
 require (
+	github.com/wendylabsinc/wendy/go/proto/gen/meshrolespb v0.0.0-00010101000000-000000000000 // indirect
 	github.com/wendylabsinc/wendy/go/proto/gen/sensorlinkpb v0.0.0-00010101000000-000000000000 // indirect
 	golang.org/x/net v0.34.0 // indirect
 	golang.org/x/sys v0.29.0 // indirect
@@ -19,6 +20,8 @@ require (
 )
 
 replace github.com/wendylabsinc/wendy/go/proto/gen/litepb => ../console/wendypb
+
+replace github.com/wendylabsinc/wendy/go/proto/gen/meshrolespb => ../console/meshrolespb
 
 replace github.com/wendylabsinc/wendy/go/proto/gen/sensorlinkpb => ../console/sensorlinkpb
 

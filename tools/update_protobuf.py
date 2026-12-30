@@ -47,6 +47,11 @@ RUNTIME_FILES = [
 # (proto path, output header, output source)
 SHARED_PROTO_TARGETS = [
     (
+        "wendy/mesh/roles/v1/leadership.proto",
+        "components/wendy_com/include/leadership.pb.h",
+        "components/wendy_com/src/leadership.pb.c",
+    ),
+    (
         "wendylite/v1/wendy_com_msg.proto",
         "components/wendy_com/include/wendy_com_msg.pb.h",
         "components/wendy_com/src/wendy_com_msg.pb.c",
@@ -80,6 +85,14 @@ SENSORLINK_GO_PKG = (
 # generated here: no code is emitted for them, but protoc-gen-go still has to
 # know which package the generated code should import them from.
 SHARED_GO_TARGETS = [
+    (
+        ".",
+        ["wendy/mesh/roles/v1/leadership.proto"],
+        "go/console/meshrolespb/v1",
+        "github.com/wendylabsinc/wendy/go/proto/gen/meshrolespb/v1;meshrolespb",
+        False,
+        {},
+    ),
     (
         "wendylite/v1",  # Keep the existing WendyCom descriptor filename.
         ["wendy_com_msg.proto"],

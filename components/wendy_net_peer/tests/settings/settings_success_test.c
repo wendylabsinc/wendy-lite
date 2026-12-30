@@ -2,6 +2,13 @@
 #include <assert.h>
 #include <stdio.h>
 #include "../../src/settings.c"
+bool wn_role_confirm(const char *role, uint64_t run, bool *established)
+{
+    (void)role;
+    (void)run;
+    *established = false;
+    return false;
+}
 static int64_t now;
 static unsigned writes, changes, registrations;
 static bool have_record, fail_write;

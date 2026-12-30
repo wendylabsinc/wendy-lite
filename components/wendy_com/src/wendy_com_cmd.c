@@ -15,6 +15,10 @@ static const char *TAG = "wcom_cmd";
 static const struct wcom_app_delegate *_app_delegate;
 static const struct wcom_hosted_companion_delegate *_hosted_companion_delegate;
 static const struct wcom_net_delegate *net_delegate;
+const struct wcom_net_delegate *wcom_cmd_net_delegate(void)
+{
+    return net_delegate;
+}
 void wcom_cmd_set_net_delegate(const struct wcom_net_delegate *delegate)
 {
     net_delegate = delegate;

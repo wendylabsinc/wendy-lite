@@ -275,6 +275,45 @@ static WendyComResult radio_end(void)
 
 static void radio_abort(void) { radio_aborts++; }
 
+static bool mesh_peer(void *ctx, uint8_t device[16])
+{
+    memset(device, 7, 16);
+    return true;
+}
+
+static bool confirm(const char *role, uint64_t run, bool *established)
+{
+    *established = run == 44;
+    return !strcmp(role, "example.worker.v1") && run == 44;
+}
+
+static void check_confirm(struct wire *wire, int id, bool admitted)
+{
+    WendyComMessage msg = WendyComMessage_init_zero;
+    msg.which_msg = WendyComMessage_command_tag;
+    msg.msg.command.which_params = WendyComCommand_confirm_role_tag;
+    msg.msg.command.params.confirm_role.run = 44;
+    wcom_role_bytes *role = &msg.msg.command.params.confirm_role.role;
+    role->size = sizeof("example.worker.v1") - 1;
+    memcpy(role->bytes, "example.worker.v1", role->size);
+    WendyComResponse r = exchange(wire, id, 0, &msg).msg.response;
+    if (!admitted) {
+        assert(r.result == WendyComResult_WENDY_COM_RESULT_BAD_STATE);
+        return;
+    }
+    assert(r.result == WendyComResult_WENDY_COM_RESULT_OK);
+    assert(r.which_data == WendyComResponse_confirm_role_tag &&
+           r.data.confirm_role.ready && r.data.confirm_role.established);
+    role->bytes[role->size++] = 0;
+    role->bytes[role->size++] = 'x';
+    r = exchange(wire, id, 0, &msg).msg.response;
+    assert(r.result == WendyComResult_WENDY_COM_RESULT_BAD_STATE);
+    role->size -= 2;
+    msg.msg.command.params.confirm_role.run++;
+    r = exchange(wire, id, 0, &msg).msg.response;
+    assert(r.which_data == WendyComResponse_confirm_role_tag && !r.data.confirm_role.ready);
+}
+
 int main(void)
 {
     static struct wcom_state_change_handler observer = {.func = connected};
@@ -306,6 +345,9 @@ int main(void)
     int device = wcom_add_socket_link_with_permission(&ops, &wire, NULL, expected_permission);
     assert(device > 0 && connection_callbacks == 1);
     handshake(&wire, device);
+    static const struct wcom_net_delegate net = {.confirm_role = confirm};
+    wcom_cmd_set_net_delegate(&net);
+    check_confirm(&wire, device, false);
     check_device_commands(&wire, device, 0);
     channel_state(&wire, device, 7, true);
     check_device_commands(&wire, device, 7);
@@ -324,11 +366,22 @@ int main(void)
     wcom_remove_link(device);
     assert(wcom_link_get_permission(device) == WCOM_LINK_PERMISSION_NONE);
 
+    struct wcom_stream_ops mesh_ops = ops;
+    mesh_ops.mesh_device = mesh_peer;
+    expected_permission = WCOM_LINK_PERMISSION_MESH_DEVICE;
+    int mesh = wcom_add_routed_stream_link_with_permission(&mesh_ops, &wire, NULL, expected_permission);
+    assert(mesh > 0);
+    handshake(&wire, mesh);
+    check_confirm(&wire, mesh, true);
+    check_device_commands(&wire, mesh, 0);
+    wcom_remove_link(mesh);
+
     /* Reusing the transport slot must replace its old authorization snapshot. */
     expected_permission = WCOM_LINK_PERMISSION_FULL;
     int full = wcom_add_socket_link(&ops, &wire, NULL);
     assert(full != device && wcom_link_get_permission(full) == expected_permission);
     handshake(&wire, full);
+    check_confirm(&wire, full, false);
     unsigned initial_management = management_calls;
     assert(command(&wire, full, 0, WendyComCommand_app_start_tag) == WendyComResult_WENDY_COM_RESULT_OK);
     assert(management_calls == initial_management + 1);

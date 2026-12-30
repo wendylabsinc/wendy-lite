@@ -9,6 +9,7 @@
 #include "wendy_pki_work.h"
 #include "wendy_net_profile.h"
 #include "actor_driver.h"
+#include "role_transport.h"
 #include "wendy_pki_verify.h"
 #include "wendy_conf.h"
 #if CONFIG_WENDY_NET
@@ -71,6 +72,7 @@ struct app_flow {
     wendy_pki_connection *connection;
     int backend;
     bool outbound, native_agent, disposing;
+    struct wn_rpc *rpc;
     uint64_t config_generation;
     uint16_t datagram_max;
     uint16_t service_port;
@@ -267,6 +269,7 @@ static void close_flow(struct app_flow *flow)
         close(flow->pair_guest);
     assert(!flow->setup && !flow->connection);
     wnad_handshake_release(flow);
+    wn_rpc_close(flow->rpc);
     wendy_net_free(flow->buffers);
     bool outbound = flow->outbound;
     wendy_net_free(flow->datagram_in);
@@ -501,6 +504,26 @@ static int begin_pair(struct app_flow *f)
     f->pair_guest = wnad_connect("127.0.0.1", ntohs(address.sin_port), &connecting);
     return f->pair_guest < 0 ? -1 : 0;
 }
+/* The generic app listener also accepts operators and physical sockets.
+ * WMR1 is restricted to authenticated device sessions on the routed mesh. */
+static int accept_rpc(struct app_flow *f)
+{
+    uint8_t peer[16], address[16];
+    struct sockaddr_in6 source = {0};
+    socklen_t size = sizeof source;
+    if (wn_uuid_parse(f->expected, peer) ||
+        getpeername(f->fd, (struct sockaddr *)&source, &size) ||
+        size != sizeof source || source.sin6_family != AF_INET6)
+        return -1;
+    wn_address(peer, address);
+    if (memcmp(&source.sin6_addr, address, sizeof address))
+        return -1;
+    f->rpc = wn_rpc_accept(peer, wn_get16(f->request + 4));
+    if (!f->rpc)
+        return -1;
+    f->negotiated = true;
+    return 0;
+}
 static int negotiate(struct app_flow *f)
 {
     if (f->outbound) {
@@ -546,6 +569,8 @@ static int negotiate(struct app_flow *f)
         if (r)
             return r;
         if (!f->phase) {
+            if (!memcmp(f->request, "WMR1", 4))
+                return accept_rpc(f);
             f->service_port = wn_get16(f->request + 4);
             if (!memcmp(f->request, "WAU3", 4)) {
                 f->wanted = 8;
@@ -671,6 +696,8 @@ static int app_step(struct app_flow *f, int64_t now)
             wnad_handshake_release(f);
     }
     }
+    if (wn_rpc_cancelled(f->rpc) || (f->rpc && now >= wn_rpc_deadline(f->rpc)))
+        return -1;
     if (f->state.cancel || !wendy_conf_is_current() || wendy_pki_reset_in_progress() ||
         (f->connection && !wendy_conf_snapshot_current(f->config_generation)))
         return -1;
@@ -719,9 +746,16 @@ static int app_step(struct app_flow *f, int64_t now)
             return -1; /* failed take retains setup ownership */
         f->setup = NULL;
         f->config_generation = identity.config_generation;
+        if (!f->outbound)
+            memcpy(f->expected, identity.peer, sizeof f->expected);
         wnad_handshake_release(f);
         if (!wendy_conf_snapshot_current(f->config_generation))
             return -1;
+    }
+    if (f->rpc) {
+        f->negotiated = true;
+        int r = wn_rpc_step(f->rpc, f->connection, now, !f->channel.output.size);
+        return r < 0 ? -1 : progress || r;
     }
     if (!f->negotiated) {
         if (now >= (int64_t)f->state.deadline)
@@ -737,7 +771,7 @@ bool wendy_net_app_yield_setup(void)
     for (struct datagram_flow *d = datagram_flows; d; d = d->next) {
         struct app_flow *f = &d->flow;
         if (wna_yield_guest_setup(&f->state, WENDY_NET_NON_TRANSIT, f->outbound,
-            f->connection || f->negotiated || f->native_agent,
+            f->connection || f->negotiated || f->native_agent || f->rpc,
                                   wendy_pki_handshake_owned(f))) {
             ESP_LOGI(TAG,
                      "yielding outgoing guest TLS setup for native management: peer=%s lent=%u",
@@ -747,9 +781,40 @@ bool wendy_net_app_yield_setup(void)
     }
     return changed;
 }
+static int rpc_connect(void)
+{
+    char peer[37];
+    struct wn_rpc *call = wn_rpc_take(peer);
+    if (!call)
+        return 0;
+    uint8_t address[16];
+    uint16_t port;
+    if (wn_rpc_cancelled(call) || !atomic_load(&ready) ||
+        wendy_net_peer_app_endpoint_now(peer, address, &port) != ESP_OK ||
+        !claim_flow(&outbound_flows)) {
+        wn_rpc_close(call);
+        return 1;
+    }
+    struct app_flow *flow = new_flow(-1, true);
+    if (!flow) {
+        atomic_fetch_sub(&outbound_flows, 1);
+        wn_rpc_close(call);
+        return 1;
+    }
+    flow->rpc = call;
+    memcpy(flow->expected, peer, sizeof flow->expected);
+    char host[INET6_ADDRSTRLEN];
+    if (inet_ntop(AF_INET6, address, host, sizeof host))
+        flow->fd = wnad_connect(host, port, &flow->connecting);
+    if (flow->fd < 0)
+        close_flow(flow);
+    else
+        app_actor_add(flow);
+    return 1;
+}
 int wendy_net_app_poll(void)
 {
-    int fd = atomic_load(&listener), progress = 0;
+    int fd = atomic_load(&listener), progress = rpc_connect();
     if (fd >= 0 && atomic_load(&inbound_flows) < CONFIG_WENDY_NET_APP_MAX_FLOWS) {
         int incoming = accept(fd, NULL, NULL);
         if (incoming >= 0) {
@@ -826,6 +891,7 @@ int wendy_net_app_poll(void)
 bool wendy_net_app_stop(void)
 {
     atomic_store(&ready, false);
+    wn_rpc_listen(false);
     int fd = atomic_exchange(&listener, -1);
     if (fd >= 0)
         close(fd);
@@ -889,8 +955,10 @@ void wendy_net_app_watch(fd_set *rd, fd_set *wr, int *maximum, int64_t *deadline
         if (f->state.retry_at && f->state.retry_at > (uint64_t)esp_timer_get_time() &&
             f->state.retry_at < (uint64_t)*deadline)
             *deadline = (int64_t)f->state.retry_at;
+        if (f->rpc && wn_rpc_deadline(f->rpc) < *deadline)
+            *deadline = wn_rpc_deadline(f->rpc);
         bool can_read =
-            !f->negotiated || f->datagram_max ||
+            !f->negotiated || f->datagram_max || (f->rpc && wn_rpc_readable(f->rpc)) ||
             (f->buffers && f->buffers[0].offset == f->buffers[0].size && !f->buffers[0].eof);
         if (can_read && f->state.phase == WNA_READY &&
            (f->channel.input.size || (f->connection && wendy_pki_pending(f->connection))))
@@ -939,6 +1007,7 @@ esp_err_t wendy_net_app_start(void)
         goto failed;
     atomic_store(&listener, fd);
     atomic_store(&ready, true);
+    wn_rpc_listen(true);
 #if CONFIG_WENDY_NET
     wendy_net_set_mesh_connector(guest_mesh_begin);
     wendy_net_set_mesh_resolver(guest_mesh_resolve);

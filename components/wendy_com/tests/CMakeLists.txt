@@ -38,7 +38,7 @@ endforeach()
 
 add_executable(routed_stream_success_test routed_stream_success_test.c usb_mesh_sim.c ../src/wendy_com_stdio_pump.c ../src/wendy_com_usb_mesh.c ../src/wendy_com_uart.c
     ../../wendy_net_peer/src/topology_record.c
-    ../src/wendy_com_msg.pb.c ../src/sensorlink.pb.c
+    ../src/wendy_com_msg.pb.c ../src/leadership.pb.c ../src/sensorlink.pb.c
     ../../nanopb/pb_common.c ../../nanopb/pb_encode.c ../../nanopb/pb_decode.c)
 target_include_directories(routed_stream_success_test PRIVATE stubs ../../wendy_pki/tests/stubs
     ../include ../../wendy_pki/include ../../wendy_conf/include ../../wendy_stdio/include ../../nanopb ../../wendy_net_common/include)
@@ -53,7 +53,7 @@ set_tests_properties(routed_stream_success PROPERTIES TIMEOUT 10)
 
 add_executable(topology_codec_success_test topology_codec_success_test.c
     ../../wendy_net_peer/src/topology_record.c
-    ../src/wendy_com_msg.pb.c ../src/sensorlink.pb.c
+    ../src/wendy_com_msg.pb.c ../src/leadership.pb.c ../src/sensorlink.pb.c
     ../../nanopb/pb_common.c ../../nanopb/pb_encode.c ../../nanopb/pb_decode.c)
 target_include_directories(topology_codec_success_test PRIVATE ../include ../../nanopb ../../wendy_net_common/include)
 target_compile_options(topology_codec_success_test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
@@ -77,7 +77,7 @@ target_compile_options(hosted_companion_test PRIVATE -UNDEBUG -Wall -Wextra -Wer
 add_test(NAME hosted_companion COMMAND hosted_companion_test)
 
 add_executable(wendy_com_permissions_test permissions_test.c
-    ../src/wendy_com_msg.pb.c ../src/sensorlink.pb.c
+    ../src/wendy_com_msg.pb.c ../src/leadership.pb.c ../src/sensorlink.pb.c
     ../../nanopb/pb_common.c ../../nanopb/pb_encode.c ../../nanopb/pb_decode.c)
 target_include_directories(wendy_com_permissions_test PRIVATE stubs ../../wendy_pki/tests/stubs
     ../include ../../wendy_pki/include ../../wendy_conf/include ../../wendy_stdio/include ../../nanopb)
