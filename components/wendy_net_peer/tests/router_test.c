@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "wendy_net_router.h"
+#include "wendy_net_alloc.h"
 #include "wendy_pki_crypto.h"
 #include <assert.h>
 #include <mbedtls/pk.h>
@@ -177,9 +178,37 @@ static struct wb_route route(unsigned from, unsigned to)
     assert(found);
     return r;
 }
+
+static void role_memory(void)
+{
+    struct wnr_core core = {0};
+    const size_t idle = wnr_memory(&core);
+    const size_t bytes = sizeof(struct wnd_roles) + sizeof(struct wn_role);
+    struct wnd_entry *e = wendy_net_calloc(1, sizeof *e);
+    assert(e);
+    core.directory.entries = e;
+    core.directory.count = 1;
+    e->manifest.revision = 1;
+    e->manifest.roles = wendy_net_calloc(1, bytes);
+    assert(e->manifest.roles);
+    e->manifest.roles->refs = 1;
+    e->manifest.roles->count = 1;
+    assert(wnr_memory(&core) == idle + sizeof *e + bytes);
+
+    /* The same allocation belongs first to both projections, then only the endpoint. */
+    assert(!wne_update(&core.endpoints, &e->manifest, e->body_hash, 100, 1));
+    assert(core.endpoints.entries->roles == e->manifest.roles);
+    assert(wnr_memory(&core) == idle + sizeof *e + sizeof(struct wne_entry) + bytes);
+    wnd_deinit(&core.directory);
+    assert(wnr_memory(&core) == idle + sizeof(struct wne_entry) + bytes);
+    wne_clear(&core.endpoints);
+    assert(wnr_memory(&core) == idle);
+}
+
 int main(int argc, char **argv)
 {
     assert(argc == 2 && !wendy_pki_crypto_init());
+    role_memory();
     FILE *f = fopen(argv[1], "rb");
     uint8_t keybytes[1024];
     assert(f);

@@ -13,9 +13,31 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Hash all original optional/unknown body fields conservatively. Only the
- * four publication/sequence scalars may differ in a pure route refresh. Map
- * reordering clears continuity instead of inventing equivalence. */
+/* Return the number of valid device advertisements without allocating.
+ * The CBOR parser already enforces text keys and uniqueness. */
+static unsigned read_roles(const struct wn_doc *d, unsigned body,
+                           struct wn_role *entries, unsigned capacity)
+{
+    int map = wn_doc_member(d, body, "h");
+    if (map < 0 || d->storage[map].type != '{' || wn_doc_member(d, body, "owner") >= 0)
+        return 0;
+    unsigned count = 0;
+    for (unsigned i = map + 1; i < d->storage[map].next; i = d->storage[i + 1].next) {
+        if (count >= WN_ROLE_MAX || (entries && count >= capacity))
+            return 0;
+        struct wn_role temp;
+        struct wn_role *row = entries ? &entries[count] : &temp;
+        if (wn_doc_string(d, (int)i, row->name, sizeof row->name) <= 0 ||
+            !wn_role_name_valid(row->name) || wn_doc_u64(d, (int)i + 1, &row->run))
+            return 0;
+        ++count;
+    }
+    return count;
+}
+
+/* Only the four publication/sequence scalars and valid device role offers
+ * may differ in a pure route refresh. Unknown or malformed fields remain
+ * part of the hash. The current signed manifest alone determines roles. */
 int wn_route_continuity(const struct wn_doc *doc, unsigned body, uint8_t out[32])
 {
     const struct wn_token *root = wn_doc_token(doc, body);
@@ -33,6 +55,10 @@ int wn_route_continuity(const struct wn_doc *doc, unsigned body, uint8_t out[32]
         const struct wn_token *k = wn_doc_token(doc, key), *v = wn_doc_token(doc, value);
         if (!k || !v)
             goto done;
+        if (wn_doc_equal(doc, key, "h") && read_roles(doc, body, NULL, 0)) {
+            key = v->next;
+            continue;
+        }
         if (!wn_doc_equal(doc, key, wn_key_name("revision")) && !wn_doc_equal(doc, key, wn_key_name("Issued")) &&
             !wn_doc_equal(doc, key, wn_key_name("Expires"))) {
             if (psa_hash_update(&op, (const uint8_t *)doc->text + k->start, k->end - k->start) != PSA_SUCCESS)
@@ -68,11 +94,40 @@ static int number(const struct wn_doc *d, unsigned object, const char *name, uin
 {
     return wn_doc_u64(d, wn_doc_member(d, object, name), value);
 }
+size_t wnd_role_bytes(const struct wnd_roles *roles)
+{
+    return roles ? sizeof *roles + roles->count * sizeof *roles->entries : 0;
+}
+static void release_roles(struct wnd_roles *roles)
+{
+    if (roles && !--roles->refs)
+        wendy_net_free(roles);
+}
+/* Projection is optional. An invalid extension or memory pressure must
+ * neither keep the previous offer nor evict a valid signed route. */
+static struct wnd_roles *project_roles(const struct wn_doc *d, unsigned body)
+{
+    unsigned count = read_roles(d, body, NULL, 0);
+    if (!count)
+        return NULL;
+    struct wnd_roles *roles = wendy_net_calloc(1, sizeof *roles + count * sizeof *roles->entries);
+    if (!roles)
+        return NULL;
+    /* Bound the second pass by the actual allocation, even for a short map. */
+    if (read_roles(d, body, roles->entries, count) != count) {
+        wendy_net_free(roles);
+        return NULL;
+    }
+    roles->refs = 1;
+    roles->count = count;
+    return roles;
+}
 void wne_clear(struct wne_cache *c)
 {
     while (c->entries) {
         struct wne_entry *e = c->entries;
         c->entries = e->next;
+        release_roles(e->roles);
         wendy_net_free(e);
     }
     c->count = 0;
@@ -83,6 +138,7 @@ void wne_reap(struct wne_cache *c, int64_t now)
         struct wne_entry *e = *at;
         if (e->deadline_us <= now) {
             *at = e->next;
+            release_roles(e->roles);
             wendy_net_free(e);
             c->count--;
         } else
@@ -115,6 +171,7 @@ int wne_update(struct wne_cache *c, const struct wnd_manifest *m, const uint8_t 
             while ((*old)->next)
                 old = &(*old)->next;
             e = *old;
+            release_roles(e->roles);
             *old = NULL;
             c->count--;
         } else
@@ -126,6 +183,11 @@ int wne_update(struct wne_cache *c, const struct wnd_manifest *m, const uint8_t 
         c->entries = e;
         c->count++;
     }
+    if (m->roles)
+        m->roles->refs++;
+    release_roles(e->roles);
+    e->roles = m->roles;
+    e->platform_os = m->platform_os;
     memcpy(e->device, m->device, 16);
     memcpy(e->body_hash, hash, 32);
     e->revision = m->revision;
@@ -156,6 +218,7 @@ void wnd_forget_keyless(struct wnd_directory *d)
         struct wnd_entry *e = *at;
         if (!e->peer.spki_size && !e->key_pinned) {
             *at = e->next;
+            release_roles(e->manifest.roles);
             #if WN_ROUTE_HANDOFF_ENABLED
             wendy_net_free(e->handoff);
 #endif
@@ -189,6 +252,7 @@ void wnd_deinit(struct wnd_directory *d)
     while (d->entries) {
         struct wnd_entry *e = d->entries;
         d->entries = e->next;
+        release_roles(e->manifest.roles);
         wendy_net_free((void *)e->peer.spki);
 #if WN_ROUTE_HANDOFF_ENABLED
         wendy_net_free(e->handoff);
@@ -226,6 +290,7 @@ void wnd_expire(struct wnd_directory *d, int64_t now)
 #endif
     for (struct wnd_entry *e = d->entries; e; e = e->next)
         if (e->manifest.revision && e->lease_deadline_us <= now) {
+            release_roles(e->manifest.roles);
             memset(&e->manifest, 0, sizeof e->manifest);
             memset(e->body_hash, 0, sizeof e->body_hash);
             e->revision = 0;
@@ -383,6 +448,7 @@ int wnd_identity(struct wnd_directory *d, const struct wendy_pki_mesh_peer *peer
             if (victim->peer.spki_size)
                 d->key_count--;
             wendy_net_free((void *)victim->peer.spki);
+            release_roles(victim->manifest.roles);
 #if WN_ROUTE_HANDOFF_ENABLED
             wendy_net_free(victim->handoff);
 #endif
@@ -541,6 +607,7 @@ int wnd_manifest_read(const struct wn_doc *d, unsigned body, struct wnd_manifest
         if (wn_doc_string(d, platform, value, sizeof value) < 0)
             return -1;
         m->platform_lite = !strcmp(value, "Lite");
+        m->platform_os = !strcmp(value, "WendyOS");
     }
     int caps = wn_doc_member(d, body, "caps");
     if (caps >= 0) {
@@ -732,6 +799,9 @@ static int accept_manifest(struct wnd_directory *d, const void *data, size_t siz
     m.certificate_not_before = e->peer.signing_not_before;
     m.certificate_issuer_not_before = e->peer.issuer_not_before;
     m.certificate_expires = e->peer.expires;
+    release_roles(e->manifest.roles);
+    if (!m.withdraw)
+        m.roles = project_roles(&doc, (unsigned)body);
     e->manifest = m;
     e->lease_deadline_us = monotonic + lease_us;
 #if WN_ROUTE_HANDOFF_ENABLED
@@ -855,7 +925,7 @@ size_t wnd_memory(const struct wnd_directory *d)
 {
     size_t bytes = sizeof *d;
     for (const struct wnd_entry *e = d->entries; e; e = e->next)
-        bytes += sizeof *e + e->peer.spki_size
+        bytes += sizeof *e + e->peer.spki_size + wnd_role_bytes(e->manifest.roles)
 #if WN_ROUTE_HANDOFF_ENABLED
                  + (e->handoff ? sizeof *e->handoff : 0)
 #endif
