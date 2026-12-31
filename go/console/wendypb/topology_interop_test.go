@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/wendylabsinc/wendy/go/proto/gen/meshtopologypb/v1"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -60,5 +61,28 @@ func TestTopologyNanopbNormalTypedOperatorRoundTrip(t *testing.T) {
 	encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(message)
 	if err != nil || !bytes.Equal(encoded, wire) {
 		t.Fatal("C nanopb and Go binary protobuf disagree", err)
+	}
+}
+
+// These two vectors are shared with topology_watch_interop in the nanopb test.
+func TestFullMeshWatchWire(t *testing.T) {
+	request := &WendyComCommand{
+		RequestId: 7,
+		Params: &WendyComCommand_MeshTopology{MeshTopology: &WendyComTopologyRequest{
+			Scope: &WendyComTopologyRequest_Full{Full: &meshtopologypb.GetFullLocalMeshTopologyRequest{}},
+			Watch: true,
+		}},
+	}
+	wire, err := proto.MarshalOptions{Deterministic: true}.Marshal(request)
+	if err != nil || !bytes.Equal(wire, []byte{0x08, 7, 0x8a, 2, 4, 0x18, 1, 0x12, 0}) {
+		t.Fatalf("watch request = %x, err = %v", wire, err)
+	}
+	event := new(WendyComTopologyEvent)
+	if err := proto.Unmarshal([]byte{0x08, 7, 0x12, 2, 0x08, 1}, event); err != nil {
+		t.Fatal(err)
+	}
+	dropped := event.GetFrame().GetDropLink()
+	if event.GetRequestId() != 7 || len(dropped) != 1 || dropped[0] != 1 {
+		t.Fatalf("unexpected nanopb event %v", event)
 	}
 }

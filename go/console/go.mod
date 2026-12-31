@@ -6,7 +6,9 @@ require (
 	github.com/wendylabsinc/wendy/go/internal/shared/ble v0.0.0-00010101000000-000000000000
 	github.com/wendylabsinc/wendy/go/internal/shared/seriallock v0.0.0-00010101000000-000000000000
 	github.com/wendylabsinc/wendy/go/proto/gen/litepb v0.0.0-00010101000000-000000000000
+	github.com/wendylabsinc/wendy/go/proto/gen/meshrefspb v0.0.0-00010101000000-000000000000
 	github.com/wendylabsinc/wendy/go/proto/gen/meshrolespb v0.0.0-00010101000000-000000000000
+	github.com/wendylabsinc/wendy/go/proto/gen/meshtopologypb v0.0.0-00010101000000-000000000000
 	github.com/wendylabsinc/wendy/go/proto/gen/sensorlinkpb v0.0.0-00010101000000-000000000000
 	github.com/wendylabsinc/wendy/go/proto/gen/wcomrelaypb v0.0.0-00010101000000-000000000000
 	go.bug.st/serial v1.6.4
@@ -18,6 +20,10 @@ require (
 replace github.com/wendylabsinc/wendy/go/proto/gen/litepb => ./wendypb
 
 replace github.com/wendylabsinc/wendy/go/proto/gen/meshrolespb => ./meshrolespb
+
+replace github.com/wendylabsinc/wendy/go/proto/gen/meshrefspb => ./meshrefspb
+
+replace github.com/wendylabsinc/wendy/go/proto/gen/meshtopologypb => ./meshtopologypb
 
 replace github.com/wendylabsinc/wendy/go/proto/gen/sensorlinkpb => ./sensorlinkpb
 

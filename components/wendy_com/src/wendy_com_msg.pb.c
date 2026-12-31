@@ -147,6 +147,15 @@ PB_BIND(WendyComGetBuildInfoParams, WendyComGetBuildInfoParams, AUTO)
 PB_BIND(WendyComBuildInfo, WendyComBuildInfo, AUTO)
 
 
+PB_BIND(WendyComTopologyRequest, WendyComTopologyRequest, AUTO)
+
+
+PB_BIND(WendyComTopologyCancel, WendyComTopologyCancel, AUTO)
+
+
+PB_BIND(WendyComTopologyEvent, WendyComTopologyEvent, AUTO)
+
+
 PB_BIND(WendyComCommand, WendyComCommand, AUTO)
 
 
