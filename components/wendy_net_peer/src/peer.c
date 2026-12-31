@@ -22,6 +22,7 @@
 #include "wendy_net_carrier.h"
 #include "wendy_net_packet_queue.h"
 #include "actor_driver.h"
+#include "roles_internal.h"
 #include "espnow_carrier.h"
 #include "wendy_net_agent.h"
 #if CONFIG_WENDY_NET
@@ -3096,6 +3097,9 @@ static bool shutdown_step(struct peer_state *root)
         waiting |= !wble_mesh_stop();
         waiting |= !wendy_ble_mesh_advertisement_idle();
     }
+#endif
+#if ESP_PLATFORM
+    waiting |= !wn_roles_shutdown();
 #endif
     /* Join all protocol/context loans before trimming empty shared PSA tables.
      * This mutex-taking SDK operation stays on the existing crypto worker. */

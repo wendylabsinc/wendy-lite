@@ -19,6 +19,7 @@ struct wcom_bluetooth_power_delegate {
 };
 
 struct wcom_net_delegate {
+    bool (*confirm_role)(const char *role, uint64_t run, bool *established);
     WendyComResult (*topology)(const WendyComNetTopologyParams *, WendyComNetTopologyPage *);
     /* Releases selected-row public metadata after synchronous response encoding. */
     void (*topology_release)(WendyComNetTopologyPage *);

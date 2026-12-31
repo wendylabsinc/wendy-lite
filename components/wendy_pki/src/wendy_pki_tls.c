@@ -2807,6 +2807,14 @@ static int finish_accept_peer(wendy_pki_connection *c, const char *tenant, bool 
             san.type != MBEDTLS_X509_SAN_UNIFORM_RESOURCE_IDENTIFIER)
             continue;
         uri_count++;
+        /* Retain only the canonical UUID of a verified same-tenant device.
+         * Non-mesh device names keep their ordinary sensor-only privileges. */
+        if (role == WENDY_PEER_ROLE_DEVICE && owned &&
+            san.san.unstructured_name.len == 105 &&
+            wendy_identity_uuid(san.san.unstructured_name.p + 69, 36)) {
+            memcpy(c->mesh_peer, san.san.unstructured_name.p + 69, 36);
+            c->mesh_peer[36] = 0;
+        }
         if (wendy_pki_sha256(san.san.unstructured_name.p, san.san.unstructured_name.len,
                              c->operator_hash))
             return -1;

@@ -47,6 +47,7 @@ WendyComResult wcom_cmd_bluetooth_power_get(WendyComBluetoothPowerStatus *);
 WendyComResult wcom_cmd_bluetooth_power_set(const WendyComBluetoothPowerConfig *,
                                             WendyComBluetoothPowerStatus *, uint32_t *);
 void wcom_cmd_bluetooth_power_reply_complete(uint32_t);
+const struct wcom_net_delegate *wcom_cmd_net_delegate(void);
 void wcom_cmd_set_net_delegate(const struct wcom_net_delegate *);
 WendyComResult wcom_cmd_net_get(WendyComNetStatus *);
 WendyComResult wcom_cmd_net_topology(const WendyComNetTopologyParams *, WendyComNetTopologyPage *);

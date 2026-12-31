@@ -56,9 +56,17 @@ int main(int argc, char **argv)
     uint8_t uuid[16];
     assert(!wn_uuid_parse(device, uuid));
     struct wn_origin origin = {.router_id = 444, .seqno = 7};
-    int written = wn_manifest_services_write(
+    const struct wnd_roles *roles = d.entries->manifest.roles;
+    if (roles) {
+        assert(roles->count == 2);
+        assert(!strcmp(roles->entries[0].name, "example.v1") && !roles->entries[0].run);
+        assert(!strcmp(roles->entries[1].name, "example.worker.v1") &&
+               roles->entries[1].run == UINT64_MAX);
+    }
+    int written = wn_manifest_roles_write(
         uuid, &origin, 42, INT64_C(1800000000000), INT64_C(1800000900000), 5054, 43022, "interop",
-        true, doc.text + t->start, t->end - t->start, encoded, sizeof encoded);
+        true, doc.text + t->start, t->end - t->start, roles ? roles->entries : NULL,
+        roles ? roles->count : 0, encoded, sizeof encoded);
     assert(written > 0);
     FILE *out = fopen(argv[3], "wb");
     assert(out);

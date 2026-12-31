@@ -2038,6 +2038,19 @@ wendy_pki_connection *wendy_pki_agent_take(struct wendy_pki_agent_setup *op,
                                       .config_generation = op->generation,
                                       .session_deadline_us = op->connection->session_deadline_us};
     wendy_pki_connection *connection = op->connection;
+    if (info->role == WENDY_PEER_ROLE_DEVICE && connection->mesh_peer[0]) {
+        /* The URI parser has already checked UUID length and lowercase hex. */
+        unsigned nibble = 0;
+        for (unsigned i = 0; i < 36; i++) {
+            char c = connection->mesh_peer[i];
+            if (c == '-')
+                continue;
+            uint8_t v = c >= 'a' ? c - 'a' + 10 : c - '0';
+            info->device[nibble / 2] |= (nibble & 1) ? v : (v << 4);
+            nibble++;
+        }
+        info->has_device = true;
+    }
     op->connection = NULL;
     wendy_pki_agent_dispose(op);
     return connection;

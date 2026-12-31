@@ -97,9 +97,19 @@ func main() {
 	dir, err := os.MkdirTemp("", "native-manifest-")
 	must(err)
 	defer os.RemoveAll(dir)
+	for _, withRoles := range []bool{false, true} {
+		checkManifest(dir, withRoles)
+	}
+}
+
+func checkManifest(dir string, withRoles bool) {
 	const principal = "spiffe://wendy.sh/tenant/2558fd76-afc7-466e-9613-6b715296a526/device/00000000-0000-4000-8000-000000000004"
 	service := map[string]any{"a": "app.test", "m": "default", "s": "temperature", "n": "Room", "t": "_sensor._tcp", "p": uint64(7000), "x": []any{"unit=celsius"}}
-	body := cbor(map[string]any{"P": uint64(5054), "R": uint64(42), "T": "mtls-v1", "a": []any{map[string]any{"p": uint64(43022), "t": "tls-v1"}}, "c": []any{"sensors"}, "d": "00000000-0000-4000-8000-000000000004", "e": uint64(1800000900000), "i": uint64(1800000000000), "l": "Lite", "n": "interop", "r": map[string]any{"p": "fd45:b891:567f:4000:8000:0:0:4/128", "r": uint64(444), "s": uint64(7)}, "s": []any{service}, "v": uint64(4)})
+	fields := map[string]any{"P": uint64(5054), "R": uint64(42), "T": "mtls-v1", "a": []any{map[string]any{"p": uint64(43022), "t": "tls-v1"}}, "c": []any{"sensors"}, "d": "00000000-0000-4000-8000-000000000004", "e": uint64(1800000900000), "i": uint64(1800000000000), "l": "Lite", "n": "interop", "r": map[string]any{"p": "fd45:b891:567f:4000:8000:0:0:4/128", "r": uint64(444), "s": uint64(7)}, "s": []any{service}, "v": uint64(4)}
+	if withRoles {
+		fields["h"] = map[string]any{"example.worker.v1": ^uint64(0), "example.v1": uint64(0)}
+	}
+	body := cbor(fields)
 	preimage := append([]byte("wendy-local-mesh/manifest/4\x00"), 0, 0, 0, 105)
 	preimage = append(preimage, []byte(principal)...)
 	preimage = append(preimage, body...)

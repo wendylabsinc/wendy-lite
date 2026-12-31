@@ -760,7 +760,10 @@ static int _add_custom_link(enum link_type type, const struct wcom_stream_ops *o
                             enum wcom_link_permission permission, bool routed)
 {
     assert(xTaskGetCurrentTaskHandle() == _main_task);
-    if (!_valid_permission(permission)) return -1;
+    if (!_valid_permission(permission) &&
+        !(permission == WCOM_LINK_PERMISSION_MESH_DEVICE && type == LINK_TYPE_STREAM &&
+          routed && ops && ops->mesh_device))
+        return -1;
     assert(ops && ops->read && ops->write && ops->wakeup_fd);
     assert(type != LINK_TYPE_STREAM || (ops->can_read && ops->can_write));
     if ((ops->allocate_buffer == NULL) != (ops->free_buffer == NULL))
@@ -853,8 +856,18 @@ int wcom_add_routed_socket_link_with_permission(const struct wcom_stream_ops *op
 enum wcom_link_permission wcom_link_get_permission(int link_id)
 {
     struct wcom_link *link = _get_link(link_id);
-    return link && link->state == WCOM_LINK_STATE_CONNECTED && _valid_permission(link->permission)
+    return link && link->state == WCOM_LINK_STATE_CONNECTED &&
+           (_valid_permission(link->permission) || link->permission == WCOM_LINK_PERMISSION_MESH_DEVICE)
         ? link->permission : WCOM_LINK_PERMISSION_NONE;
+}
+
+bool wcom_link_mesh_device(int link_id, uint8_t device[16])
+{
+    struct wcom_link *link = _get_link(link_id);
+    return link && device && link->state == WCOM_LINK_STATE_CONNECTED &&
+           link->permission == WCOM_LINK_PERMISSION_MESH_DEVICE &&
+           link->type == LINK_TYPE_STREAM && link->routed && link->ops->mesh_device &&
+           link->ops->mesh_device(link->stream_ctx, device);
 }
 
 size_t wcom_link_sensor_message_limit(int link_id)

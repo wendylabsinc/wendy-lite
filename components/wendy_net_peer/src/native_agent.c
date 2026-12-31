@@ -319,7 +319,10 @@ static int step(struct native_flow *f, int64_t now)
             f->info.role == WENDY_PEER_ROLE_OPERATOR ? WCOM_LINK_PERMISSION_FULL
             : f->info.role == WENDY_PEER_ROLE_DEVICE ? WCOM_LINK_PERMISSION_SENSOR_ONLY
                                                      : WCOM_LINK_PERMISSION_NONE;
-        f->bridge = wnab_open(permission, CONFIG_WENDY_NET_TCP_RELAY_BUFFER_SIZE);
+        if (f->info.role == WENDY_PEER_ROLE_DEVICE && f->info.has_device)
+            f->bridge = wnab_open_device(f->info.device, CONFIG_WENDY_NET_TCP_RELAY_BUFFER_SIZE);
+        else
+            f->bridge = wnab_open(permission, CONFIG_WENDY_NET_TCP_RELAY_BUFFER_SIZE);
         if (!f->bridge)
             return ending(f, "backend-allocation", now);
         ESP_LOGI("net-native-agent", "authenticated native VIP role=%u", (unsigned)f->info.role);

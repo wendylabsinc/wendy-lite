@@ -139,6 +139,8 @@ wendy_pki_connection *wendy_pki_agent_take(struct wendy_pki_agent_setup *op,
                                                       : WENDY_PEER_ROLE_DEVICE,
                                           .config_generation = generation,
                                           .session_deadline_us = now + 100000000};
+    info->has_device = expected_permission == WCOM_LINK_PERMISSION_MESH_DEVICE;
+    info->device[7] = 42;
     struct wendy_pki_connection *connection = op->connection;
     wendy_net_free(op);
     return connection;
@@ -452,13 +454,17 @@ int main(void)
     assert(wendy_net_runtime_memory_open());
     assert(!used());
     close(client);
-    for (unsigned permission = 0; permission < 2; permission++) {
-        expected_permission =
-            permission ? WCOM_LINK_PERMISSION_SENSOR_ONLY : WCOM_LINK_PERMISSION_FULL;
+    for (unsigned permission = 0; permission < 3; permission++) {
+        expected_permission = permission == 2 ? WCOM_LINK_PERMISSION_MESH_DEVICE
+                             : permission ? WCOM_LINK_PERMISSION_SENSOR_ONLY
+                                          : WCOM_LINK_PERMISSION_FULL;
         client = begin();
         handshake();
         finish_com();
         assert(com_id >= 0);
+        uint8_t device[16] = {0};
+        assert(com_ops->mesh_device(com_context, device) == (permission == 2));
+        assert(device[7] == (permission == 2 ? 42 : 0));
         wendy_net_memory_scope_t baseline =
             wendy_net_memory_scope_enter(NULL, WENDY_NET_MEMORY_INTERNAL);
         size_t before_body = used();
