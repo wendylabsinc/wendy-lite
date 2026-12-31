@@ -47,6 +47,16 @@ For C6, use `boards/esp32c6_net.cfg`, target `esp32c6`, and a separate build
 and sdkconfig path. The argument files select the mesh, WASM and 8 MiB partition
 defaults together. Flash and PSRAM settings must match the physical module.
 
+For a native C6 endpoint in a mesh with both P-256 and ML-DSA trust
+anchors, use the source profile `boards/esp32c6_net_native.cfg` with target
+`esp32c6`. It enables ML-DSA verification and raises the mesh allocation
+ceiling to 240 KiB. A viewer can need two authenticated connections at
+once, one to relay the graph and another to report local links. This
+profile retains the single-neighbour limit and the 8 MiB mesh flash layout.
+It leaves the WASM runtime and Cloud enrollment disabled. Use an already
+enrolled device. An app-only update on a matching layout preserves the guest
+partition, but the guest will not run while this image is active.
+
 ESP32-P4 board profiles also compile both carriers, using the onboard
 ESP32-C6 through ESP-Hosted. Their 32 MiB PSRAM enables the multi-carrier router
 with a 2 MiB mesh allocation ceiling, up to eight total links and three BLE

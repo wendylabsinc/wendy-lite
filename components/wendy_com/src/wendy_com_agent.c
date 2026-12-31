@@ -432,7 +432,8 @@ static void _process_command(struct _agent_link *link, const WendyComCommand *cm
     bool mesh = wcom_link_mesh_device(link->link_id, peer);
     if (link->permission != WCOM_LINK_PERMISSION_FULL &&
         !(mesh && (cmd->which_params == WendyComCommand_confirm_role_tag ||
-                   cmd->which_params == WendyComCommand_mesh_topology_tag)) &&
+                   cmd->which_params == WendyComCommand_mesh_topology_tag ||
+                   cmd->which_params == WendyComCommand_mesh_topology_cancel_tag)) &&
         !((link->permission == WCOM_LINK_PERMISSION_SENSOR_ONLY ||
            link->permission == WCOM_LINK_PERMISSION_MESH_DEVICE) &&
           (cmd->which_params == WendyComCommand_ping_tag ||
@@ -475,19 +476,29 @@ static void _process_command(struct _agent_link *link, const WendyComCommand *cm
         const WendyComTopologyRequest *q = &cmd->params.mesh_topology;
         bool direct = q->which_scope == WendyComTopologyRequest_direct_tag;
         bool full = q->which_scope == WendyComTopologyRequest_full_tag;
-        if (!net || !net->mesh_topology || q->watch ||
+        if (!net || !net->mesh_topology || !net->cancel_topology ||
             !((direct && mesh && q->scope.direct.collector_run) ||
-              (full && link->permission == WCOM_LINK_PERMISSION_FULL))) {
+              (full && (mesh || link->permission == WCOM_LINK_PERMISSION_FULL)))) {
             resp->result = WendyComResult_WENDY_COM_RESULT_BAD_STATE;
             break;
         }
         resp->result = net->mesh_topology(client_id, cmd->request_id, direct ? peer : NULL, q);
-        if (resp->result == WendyComResult_WENDY_COM_RESULT_OK) {
+        if (!q->watch && resp->result == WendyComResult_WENDY_COM_RESULT_OK) {
             /* A deferred graph may itself depend on USB exchanges on this
              * link. Keep serving those and other multiplexed channels. */
             _start_recv_header(link);
             return;
         }
+        break;
+    }
+    case WendyComCommand_mesh_topology_cancel_tag: {
+        const struct wcom_net_delegate *net = wcom_cmd_net_delegate();
+        if (!net || !net->cancel_topology) {
+            resp->result = WendyComResult_WENDY_COM_RESULT_BAD_STATE;
+            break;
+        }
+        net->cancel_topology(client_id, cmd->params.mesh_topology_cancel.request_id, false);
+        resp->result = WendyComResult_WENDY_COM_RESULT_OK;
         break;
     }
     case WendyComCommand_confirm_role_tag: {

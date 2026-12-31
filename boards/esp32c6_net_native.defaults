@@ -1,0 +1,5 @@
+# Native endpoint for networks with both P-256 and ML-DSA trust anchors.
+# Keep the existing eight MiB mesh partition layout. The WASM runtime stays
+# off so that a carrier, a graph relay and a reporter can coexist in SRAM.
+CONFIG_MBEDTLS_SSL_TLS1_3_SIG_MLDSA65=y
+CONFIG_WENDY_NET_INTERNAL_MEMORY_LIMIT_KIB=240

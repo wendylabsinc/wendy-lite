@@ -29,7 +29,7 @@
 
 #define GRAPH_TIMEOUT_US INT64_C(30000000)
 #define SAMPLE_INTERVAL_US INT64_C(100000)
-enum { CONFIRM_ROLE = 1, GET_GRAPH = 2, GET_DIRECT = 4 };
+enum { CONFIRM_ROLE = 1, GET_GRAPH = 2, WATCH_GRAPH = 3, GET_DIRECT = 4, WATCH_DIRECT = 5 };
 enum { MAX_REQUEST = 128, MAX_FRAME = 4096 };
 enum rpc_stage { WRITE_REQUEST, READ_LENGTH, READ_BODY, WRITE_REPLY, DRAIN_REPLY, WAIT_DIRECT, WRITE_TAIL };
 
@@ -183,7 +183,7 @@ static bool wait_frame(struct wn_rpc *call, int64_t deadline, void *context,
         if (closed || esp_timer_get_time() >= deadline)
             return false;
 #ifdef ESP_PLATFORM
-        vTaskDelay(pdMS_TO_TICKS(20) + 1);
+        vTaskDelay(pdMS_TO_TICKS(deadline == INT64_MAX ? 100 : 20) + 1);
 #else
         usleep(1000);
 #endif
@@ -221,26 +221,37 @@ int wn_graph_relay(const uint8_t device[16], uint64_t run, bool watch, void *con
                    bool (*deliver)(void *, const uint8_t *, size_t),
                    bool (*cancelled)(void *))
 {
-    if (!device || !run || watch || !deliver || !cancelled || cancelled(context))
+    if (!device || !run || !deliver || !cancelled || cancelled(context))
         return -1;
     wendy_mesh_topology_v1_CollectorRequest request = {
         .expected_run = run, .include_directory = true};
-    struct wn_rpc *call = new_rpc(device, GET_GRAPH, MAX_FRAME);
+    struct wn_rpc *call = new_rpc(device, watch ? WATCH_GRAPH : GET_GRAPH, MAX_FRAME);
     if (!call)
         return -1;
     int result = -1;
     int64_t deadline = call->deadline;
-    if (submit(call, wendy_mesh_topology_v1_CollectorRequest_fields, &request) &&
-        wait_frame(call, deadline, context, cancelled) &&
-        deliver(context, call->frame, call->size))
-        result = 0;
+    if (submit(call, wendy_mesh_topology_v1_CollectorRequest_fields, &request)) {
+        while (wait_frame(call, deadline, context, cancelled)) {
+            if (!deliver(context, call->frame, call->size))
+                break;
+            if (!watch) {
+                result = 0;
+                break;
+            }
+            /* Do not let TLS overwrite the loan while WendyCom sends it.
+             * The next frame may arrive immediately or after hours of silence. */
+            atomic_store(&call->available, false);
+            wnad_wake();
+            deadline = INT64_MAX;
+        }
+    }
     cancel(call);
     return result;
 }
 
 struct wn_rpc *wn_rpc_accept(const uint8_t peer[16], uint16_t method)
 {
-    if (method != CONFIRM_ROLE && method != GET_DIRECT)
+    if (method != CONFIRM_ROLE && method != GET_DIRECT && method != WATCH_DIRECT)
         return NULL;
     struct wn_rpc *call = new_rpc(peer, method, MAX_REQUEST);
     if (call) {
@@ -276,6 +287,7 @@ static int poll_direct(struct wn_rpc *call, void *tls, int64_t now)
     call->size = first + 2;
     call->tail = body + first;
     call->remaining = size - first;
+    call->deadline = now + GRAPH_TIMEOUT_US;
     call->stage = WRITE_REPLY;
     return 1;
 }
@@ -283,7 +295,7 @@ static int poll_direct(struct wn_rpc *call, void *tls, int64_t now)
 static int start_server(struct wn_rpc *call)
 {
     pb_istream_t input = pb_istream_from_buffer(call->frame, call->size);
-    if (call->method == GET_DIRECT) {
+    if (call->method == GET_DIRECT || call->method == WATCH_DIRECT) {
         wendy_mesh_topology_v1_ReporterRequest request = {0};
         if (!pb_decode(&input, wendy_mesh_topology_v1_ReporterRequest_fields, &request) ||
             !request.collector_run)
@@ -316,8 +328,14 @@ int wn_rpc_step(struct wn_rpc *call, void *tls, int64_t now, bool drained)
         return -1;
     if (atomic_load(&call->available))
         return 0;
-    if (call->stage == DRAIN_REPLY)
-        return drained ? -1 : 0;
+    if (call->stage == DRAIN_REPLY) {
+        if (!drained)
+            return 0;
+        if (call->method != WATCH_DIRECT)
+            return -1;
+        call->stage = WAIT_DIRECT;
+        call->deadline = INT64_MAX;
+    }
     if (call->stage == WAIT_DIRECT)
         return poll_direct(call, tls, now);
     if (call->stage == WRITE_TAIL) {
@@ -339,6 +357,8 @@ int wn_rpc_step(struct wn_rpc *call, void *tls, int64_t now, bool drained)
                         : wendy_pki_read(tls, data + call->offset, size - call->offset);
     if (n <= 0)
         return n == -2 || n == -3 ? 0 : -1;
+    if (call->deadline == INT64_MAX)
+        call->deadline = now + GRAPH_TIMEOUT_US; /* partial frame */
     call->offset += (size_t)n;
     if (call->offset != size)
         return 1;
@@ -359,6 +379,8 @@ int wn_rpc_step(struct wn_rpc *call, void *tls, int64_t now, bool drained)
     if (call->server)
         return start_server(call);
     call->stage = READ_LENGTH;
+    if (call->method == WATCH_GRAPH)
+        call->deadline = INT64_MAX;
     atomic_store(&call->available, true);
     return 1;
 }

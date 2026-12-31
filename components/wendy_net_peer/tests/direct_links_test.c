@@ -50,6 +50,37 @@ int main(void)
     const uint8_t initial[] = {0x5a,18,0x0a,16,7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
                                0x38,1,0x42,5,16,1,17,1,98};
     expect(w, &s, initial, sizeof initial);
+    expect(w, &s, NULL, 0);
+    struct wn_direct_link saved = s.links[0];
+    s.links[0] = s.links[1];
+    s.links[1] = saved;
+    expect(w, &s, NULL, 0);
+    s.links[1].cost = 64;
+    const uint8_t cost[] = {0x10, 0};
+    expect(w, &s, cost, sizeof cost);
+    s.links[0].cost = 99;
+    const uint8_t exact[] = {0x30, 0xe3, 0x80, 4};
+    expect(w, &s, exact, sizeof exact);
+    s.count = 1;
+    const uint8_t drop[] = {0x08, 1};
+    expect(w, &s, drop, sizeof drop);
+    s.count = 2;
+    const uint8_t rejoin[] = {0x2a, 2, 1, 1};
+    expect(w, &s, rejoin, sizeof rejoin);
+    s.links[1].cost = 256;
+    const uint8_t reused[] = {0x10, 2};
+    expect(w, &s, reused, sizeof reused);
+    s.links[1].carrier = 9;
+    const uint8_t replace[] = {0x08, 1, 0x2a, 2, 1, 41};
+    expect(w, &s, replace, sizeof replace);
+    s.links[0].uuid[0] = 10;
+    s.links[0].cost = 64;
+    const uint8_t define[] = {0x5a,18,0x0a,16,10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+                              0x08, 2, 0x2a, 2, 2, 2};
+    expect(w, &s, define, sizeof define);
+    expect(w, &s, NULL, 0);
+    s.links[1] = (struct wn_direct_link){.id = 100, .cost = 4096, .carrier = 2, .uuid = {7}};
+    s.links[0] = saved;
     wn_direct_close(w);
 
     w = wn_direct_open();
@@ -59,6 +90,19 @@ int main(void)
                              0x12,21,0x0a,1,'a',0x12,16,9,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
                              0x38,1,0x42,5,16,1,17,2,98};
     expect(w, &s, mixed, sizeof mixed);
+    /* A new device after an earlier operator retains all old references.
+     * Only the current definition batch orders devices before operators. */
+    s.links[0].uuid[0] = 10;
+    s.links[1].operator_suffix = "b";
+    const uint8_t later[] = {0x5a,41,0x0a,16,10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+                             0x12,21,0x0a,1,'b',0x12,16,9,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+                             8,1,8,2,0x2a,4,3,17,4,98};
+    expect(w, &s, later, sizeof later);
+    s.links[0].uuid[0] = 7;
+    s.links[1].operator_suffix = "a";
+    const uint8_t old_refs[] = {8,1,8,2,0x2a,4,1,17,2,98};
+    expect(w, &s, old_refs, sizeof old_refs);
+    expect(w, &s, NULL, 0);
     wn_direct_close(w);
 
     w = wn_direct_open();
