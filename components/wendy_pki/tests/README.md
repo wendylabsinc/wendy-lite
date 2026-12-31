@@ -93,7 +93,10 @@ anchor (`WENDY_TLS_LITE_AUTHORITY`). A marked P-256 Lite operator leaf under it 
 accepted as an operator. An unmarked leaf, an extra EKU, a device URI or another
 tenant under it is refused, and so is the Lite leaf without the pin. With the pin,
 primary operators and devices under the device root are still accepted, and a
-Lite-marked leaf under the device root is still refused. The large-chain stream
+Lite-marked leaf under the device root is still refused. The Lite Operator
+Authority is issued by a parent the board never receives, as pki-core serves it;
+its self-signed form, with the same key and subject, is refused as the LAN pin
+and as the relay anchor. The large-chain stream
 server repeats the valid and unmarked Lite cases, also on the owned DER path.
 `relay_control_test` runs the production broker control loop with deterministic
 TLS reads, writes and socket waits. Healthy heartbeats reach the renewal

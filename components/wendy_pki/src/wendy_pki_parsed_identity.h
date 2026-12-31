@@ -23,15 +23,19 @@ int pki_parsed_peer_expiry(const mbedtls_x509_crt *cert, time_t *expires);
  * time. A date that cannot be read counts as outside the validity period. */
 uint32_t pki_parsed_date_flags(const mbedtls_x509_crt *cert, time_t now);
 bool pki_certificate_self_issued(const mbedtls_x509_crt *cert);
+/* Self-issued, or its signature verifies under its own key. */
+bool pki_certificate_self_signed(const mbedtls_x509_crt *cert);
 bool pki_classical_lite_issuer(const mbedtls_x509_crt *cert, const char *tenant);
 bool pki_classical_lite_leaf(const mbedtls_x509_crt *cert, const char *tenant);
 bool pki_lite_device_ca(const mbedtls_x509_crt *cert, const char *tenant);
-/* The tenant's pinned Lite Device CA in either form: the self-signed twin, or
- * the P-256 CA (pathLen 0) issued with ECDSA-SHA256 by the tenant Lite parent,
- * which boards never hold. The ML-DSA-signed copy of that CA is neither. */
+/* The tenant's pinned Lite Device CA: the P-256 CA (pathLen 0) issued with
+ * ECDSA-SHA256 by the tenant Lite parent, which boards never hold. Neither a
+ * self-signed CA nor the ML-DSA-signed copy of that CA qualifies. */
 bool pki_lite_device_anchor(const mbedtls_x509_crt *cert, const char *tenant);
-/* The issued form above, for any tenant. */
+/* The same, for any tenant. */
 bool pki_issued_lite_device_ca(const mbedtls_x509_crt *cert);
+/* A self-signed "<tenant> Lite Device CA" or "<tenant> Lite Operator CA". */
+bool pki_self_signed_lite_ca(const mbedtls_x509_crt *cert);
 bool pki_lite_issuer_path(const mbedtls_x509_crt *chain, const char *tenant);
 
 struct wendy_pki_mesh_peer;

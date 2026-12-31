@@ -43,7 +43,7 @@ static int verify(const char *dir, const char *name, int expected, const char *o
     feed(&lite,dir,"lite.cms.b64",257);
     if (pki_est_lite_order(&lite,"f8640111-6f74-4336-82b1-d3195cab40dc",&own,&scope)) {
         assert(expected==-1);
-        printf("%s: rejected wrong Lite key\n", name);
+        printf("%s: rejected own Lite CA %s\n", name, own_name);
         goto done;
     }
     reg.keep=pki_est_keep_regular;
@@ -75,11 +75,12 @@ int main(int argc,char **argv)
 {
     assert(argc==2);
     const char *d=argv[1];
-    verify(d,"overlap.cms.b64",4,"lite-twin.der");
-    verify(d,"cutover.cms.b64",2,"lite-twin.der");
-    verify(d,"revoked-operator.cms.b64",1,"lite-twin.der");
-    verify(d,"revoked-both.cms.b64",0,"lite-twin.der");
-    verify(d,"invalid-operator.cms.b64",-1,"lite-twin.der");
-    verify(d,"wrong-branch.cms.b64",-1,"lite-twin.der");
-    verify(d,"overlap.cms.b64",-1,"wrong-twin.der");
+    verify(d,"overlap.cms.b64",4,"lite-issued.der");
+    verify(d,"cutover.cms.b64",2,"lite-issued.der");
+    verify(d,"revoked-operator.cms.b64",1,"lite-issued.der");
+    verify(d,"revoked-both.cms.b64",0,"lite-issued.der");
+    verify(d,"invalid-operator.cms.b64",-1,"lite-issued.der");
+    verify(d,"wrong-branch.cms.b64",-1,"lite-issued.der");
+    verify(d,"overlap.cms.b64",-1,"wrong-lite.der");
+    verify(d,"overlap.cms.b64",-1,"lite-self-signed.der");
 }

@@ -26,8 +26,9 @@ Classical-only firmware also accepts that leaf on LAN and BLE without a grant; s
 
 The pin comes only from `X-Wendy-Lite-Operator-Authority` on an authenticated PKI
 enrollment or renewal response: standard base64 DER for a P-256 CA with
-`pathLen=0`, signed with ECDSA-SHA256, in either of the two forms described in
-[enrollment](cloud-enrollment.md). Initial enrollment requires it. A valid renewal header replaces
+`pathLen=0`, signed with ECDSA-SHA256 by the tenant's Lite parent, as described in
+[enrollment](cloud-enrollment.md). Firmware refuses a self-signed one, stored or
+received. Initial enrollment requires it. A valid renewal header replaces
 the pin after device identity verification; omission keeps the existing pin, and
 malformed data cannot replace it. Existing identities without a pin renew on the
 next control connection and refuse relay access until one is installed. This pin

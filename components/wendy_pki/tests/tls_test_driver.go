@@ -61,12 +61,13 @@ func main() {
 	rootKey, err := newIssuer()
 	must(err)
 	root := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "test root"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
-	// WENDY_TEST_LITE_ANCHOR=issued: the pinned anchors are not self-signed but
-	// issued by a parent that the board never receives, as pki-core serves
-	// the Lite CAs to firmware that sends X-Wendy-Lite-Anchor: issued.
-	selfSign := func(template *x509.Certificate, key crypto.Signer) []byte {
+	// An issued anchor is not self-signed but issued by a parent that the board
+	// never receives, as pki-core serves the Lite CAs. The Lite operator
+	// authority always takes that form; WENDY_TEST_LITE_ANCHOR=issued gives
+	// the device root the same form.
+	anchor := func(template *x509.Certificate, key crypto.Signer, issued bool) []byte {
 		parent, signer := template, key
-		if os.Getenv("WENDY_TEST_LITE_ANCHOR") == "issued" {
+		if issued {
 			parentKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 			must(err)
 			parent = &x509.Certificate{SerialNumber: big.NewInt(99), Subject: pkix.Name{CommonName: "undelivered Lite parent"}, NotBefore: template.NotBefore, NotAfter: template.NotAfter, IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
@@ -77,7 +78,7 @@ func main() {
 		must(err)
 		return der
 	}
-	rootDER := selfSign(root, rootKey)
+	rootDER := anchor(root, rootKey, os.Getenv("WENDY_TEST_LITE_ANCHOR") == "issued")
 	if parsed, err := x509.ParseCertificate(rootDER); err == nil && !bytes.Equal(parsed.RawIssuer, parsed.RawSubject) {
 		fmt.Println("anchors are issued, not self-signed")
 	}
@@ -89,8 +90,13 @@ func main() {
 	must(err)
 	liteRoot := *root
 	liteRoot.Subject = pkix.Name{CommonName: "separate Lite operator authority"}
-	liteRootDER := selfSign(&liteRoot, liteRootKey)
+	liteRoot.MaxPathLen, liteRoot.MaxPathLenZero = 0, true
+	liteRootDER := anchor(&liteRoot, liteRootKey, true)
 	must(os.WriteFile(filepath.Join(directory, "lite-root.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: liteRootDER}), 0600))
+	// The self-signed form of that authority (same key and subject), which
+	// firmware refuses as a pin.
+	selfSignedLiteRoot := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: anchor(&liteRoot, liteRootKey, false)})
+	must(os.WriteFile(filepath.Join(directory, "lite-root-self-signed.pem"), selfSignedLiteRoot, 0600))
 	leaf := func(name string, expiry time.Time, usages []x509.ExtKeyUsage, uri string, issuer crypto.Signer, parent *x509.Certificate, signature x509.SignatureAlgorithm) (tls.Certificate, []byte, []byte) {
 		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		must(err)
@@ -134,13 +140,13 @@ func main() {
 		"lan-device-ca", "lan-device-duplicate-uri", "lan-device-extra-uri", "lan-device-missing-uri",
 		"lan-device-expired", "lan-device-future", "lan-device-untrusted", "lan-device-tampered", "lan-no-client",
 		"lan-clock-valid", "lan-clock-expired", "lan-clock-future",
-		"lite-valid", "lite-wrong-role", "lite-wrong-tenant", "lite-unmarked", "lite-extra-eku", "lite-untrusted", "lite-primary-operator", "lite-lan-device",
+		"lite-valid", "lite-self-signed-authority", "lite-wrong-role", "lite-wrong-tenant", "lite-unmarked", "lite-extra-eku", "lite-untrusted", "lite-primary-operator", "lite-lan-device",
 		"stream-valid", "stream-lite-marked-operator", "stream-lite-marked-operator-extra-eku", "stream-wrong-tenant", "stream-device", "stream-no-client", "stream-expired", "stream-untrusted", "stream-tls12", "stream-timeout",
 		// LAN and BLE also trust the pinned Lite Operator Authority. Its chain
 		// selects the Lite leaf profile; a device-root chain keeps the primary one.
 		"lan-pinned-lite-operator", "lan-pinned-lite-unmarked", "lan-pinned-lite-extra-eku", "lan-pinned-lite-device",
 		"lan-pinned-lite-wrong-tenant", "lan-pinned-lite-no-pin", "lan-pinned-operator", "lan-pinned-device",
-		"lan-pinned-root-lite-marked", "stream-pinned-lite-operator", "stream-pinned-lite-unmarked"}
+		"lan-pinned-root-lite-marked", "lan-pinned-lite-self-signed-authority", "stream-pinned-lite-operator", "stream-pinned-lite-unmarked"}
 	if os.Getenv("WENDY_TLS_OWNED_ONLY") != "" { cases = nil }
 	for _, name := range cases {
 		lanClock := strings.HasPrefix(name, "lan-clock-")
@@ -245,6 +251,9 @@ func main() {
 			if name == "lite-lan-device" {
 				args[2], args[3] = filepath.Join(directory, "root.pem"), "lan-reject"
 			}
+			if name == "lite-self-signed-authority" {
+				args[2] = filepath.Join(directory, "lite-root-self-signed.pem")
+			}
 		}
 		stream := strings.HasPrefix(name, "stream-")
 		if stream {
@@ -342,7 +351,11 @@ func main() {
 		cmd := exec.Command(os.Args[1], args...)
 		cmd.Stderr = os.Stderr
 		if strings.Contains(name, "-pinned-") && name != "lan-pinned-lite-no-pin" {
-			cmd.Env = append(os.Environ(), "WENDY_TLS_LITE_AUTHORITY="+filepath.Join(directory, "lite-root.pem"))
+			pin := "lite-root.pem"
+			if strings.Contains(name, "self-signed-authority") {
+				pin = "lite-root-self-signed.pem"
+			}
+			cmd.Env = append(os.Environ(), "WENDY_TLS_LITE_AUTHORITY="+filepath.Join(directory, pin))
 		}
 		stdout, err := cmd.StdoutPipe()
 		must(err)
@@ -507,9 +520,7 @@ func main() {
 	exercisePinnedLiteStream(directory, profile, pool, unmarked, "pinned-lite-unmarked", false)
 	// The variant that pre-trims the source would strip the Lite CA itself.
 	if os.Getenv("WENDY_TLS_OWNED_STREAM") != "" && os.Getenv("WENDY_TLS_SOURCE_ROOT_OMITTED") == "" && profile == "p256" {
-		for _, pin := range []string{"issued", "twin"} {
-			exerciseLiteDeviceTrim(directory, rootPEM, operator, pin)
-		}
+		exerciseLiteDeviceTrim(directory, rootPEM, operator)
 	}
 	if os.Getenv("WENDY_TLS_OWNED_ONLY") != "" { return }
 	if profile == "mldsa65" {
@@ -784,11 +795,10 @@ func exerciseLargeServerStream(directory, profile string, roots *x509.CertPool, 
 }
 
 // A board whose chain is leaf + the issued Lite Device CA (X-Wendy-Lite-Anchor)
-// and whose trust pins that CA, as the issued form itself or as the twin with
-// the same key and subject. On the owned LAN stream path only the trim decides
+// and whose trust pins that CA. On the owned LAN stream path only the trim decides
 // what is presented: the operator, which pins the Lite Device CA too, must
 // receive the leaf alone.
-func exerciseLiteDeviceTrim(directory string, rootPEM []byte, operator tls.Certificate, pin string) {
+func exerciseLiteDeviceTrim(directory string, rootPEM []byte, operator tls.Certificate) {
 	const tenant = "2558fd76-afc7-466e-9613-6b715296a526"
 	newKey := func() *ecdsa.PrivateKey {
 		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -803,10 +813,6 @@ func exerciseLiteDeviceTrim(directory string, rootPEM []byte, operator tls.Certi
 	issuedDER, err := x509.CreateCertificate(rand.Reader, ca, parent, liteKey.Public(), parentKey)
 	must(err)
 	pinDER := issuedDER
-	if pin == "twin" {
-		pinDER, err = x509.CreateCertificate(rand.Reader, ca, ca, liteKey.Public(), liteKey)
-		must(err)
-	}
 	issued, err := x509.ParseCertificate(issuedDER)
 	must(err)
 	uri, err := url.Parse("spiffe://wendy.sh/tenant/" + tenant + "/device/00000000-0000-4000-8000-000000000004")
@@ -845,7 +851,7 @@ func exerciseLiteDeviceTrim(directory string, rootPEM []byte, operator tls.Certi
 		RootCAs: pins, ServerName: "localhost", Certificates: []tls.Certificate{operator}})
 	must(client.Handshake())
 	if state := client.ConnectionState(); len(state.PeerCertificates) != 1 || len(state.VerifiedChains) == 0 {
-		panic(fmt.Sprintf("%s Lite pin: board presented %d certificates, want only its leaf", pin, len(state.PeerCertificates)))
+		panic(fmt.Sprintf("issued Lite pin: board presented %d certificates, want only its leaf", len(state.PeerCertificates)))
 	}
 	_, err = client.Write([]byte("hello"))
 	must(err)
@@ -853,7 +859,7 @@ func exerciseLiteDeviceTrim(directory string, rootPEM []byte, operator tls.Certi
 	_, err = io.ReadFull(client, reply[:])
 	must(err)
 	must(command.Wait())
-	fmt.Printf("PASS p256 lite-device-trim-%s-pin\n", pin)
+	fmt.Printf("PASS p256 lite-device-trim-issued-pin\n")
 }
 
 // The same large-chain stream server, also on the owned DER path when

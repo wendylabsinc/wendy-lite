@@ -508,6 +508,9 @@ int main(int argc, char **argv) {
             assert(fcntl(fd, F_GETFD) >= 0);
             if (transport.fail_wait) assert(transport.read_waits + transport.write_waits > 0);
             close(fd);
+        } else {
+            /* Accept owns the socket, including every refusal. */
+            assert(fcntl(fd, F_GETFD) < 0 && errno == EBADF);
         }
         return rc ? 0 : 1;
     }
