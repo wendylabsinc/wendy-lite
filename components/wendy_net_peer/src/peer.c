@@ -31,6 +31,7 @@
 #include "crypto_job.h"
 #include "settings.h"
 #include "topology_query.h"
+#include "mesh_topology.h"
 #include "esp_vfs.h"
 #include "netif_lifetime.h"
 #include "netif_effect.h"
@@ -196,6 +197,20 @@ static unsigned espnow_effective_channel;
 static int64_t espnow_retry_at, espnow_channel_at;
 static void lifecycle_poll(void);
 static pthread_mutex_t state_lock = PTHREAD_MUTEX_INITIALIZER;
+/* Direct reports never walk remote routes or manifests. Identity, cost and
+ * carrier are captured together before the actor can retire an attachment. */
+static void capture_direct_links(struct wn_direct_watch *w, void *context)
+{
+    for (int operators = 0; operators <= 1; ++operators)
+        for (struct peer_state *link = context; link; link = link->next) {
+            struct wn_direct_link row = {0};
+            if (!wnrs_direct_link(link->router, &row) || !!row.operator_suffix != operators)
+                continue;
+            row.carrier = link->candidate.medium == WN_USB ? 9 : (uint8_t)link->candidate.medium;
+            wn_direct_add(w, &row);
+        }
+}
+
 static struct topology_query *topology_query;
 static _Atomic(TaskHandle_t) topology_actor;
 static void topology_release(struct topology_query *query)
@@ -2701,6 +2716,7 @@ static void router_run(struct peer_state *root)
 #endif
         update_node_status(root);
         service_topology_query(root);
+        wn_direct_sample(root, capture_direct_links);
         service_catalog_query(root);
         if (atomic_load(&root->node_active)) {
             service_app_query(root);

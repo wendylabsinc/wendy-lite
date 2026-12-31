@@ -9,6 +9,20 @@ bool wn_role_confirm(const char *role, uint64_t run, bool *established)
     *established = false;
     return false;
 }
+bool wn_role_observe_os(const char *role)
+{
+    return !strcmp(role, WN_TOPOLOGY_ROLE);
+}
+WendyComResult wn_topology_request(int client, uint32_t request, const uint8_t *peer,
+                                   const WendyComTopologyRequest *query)
+{
+    (void)client; (void)request; (void)peer; (void)query;
+    return WendyComResult_WENDY_COM_RESULT_BUSY;
+}
+void wn_topology_cancel(int client, uint32_t request, bool all)
+{
+    (void)client; (void)request; (void)all;
+}
 static int64_t now;
 static unsigned writes, changes, registrations;
 static bool have_record, fail_write;

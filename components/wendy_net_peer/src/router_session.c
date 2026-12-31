@@ -9,6 +9,7 @@
 #include "roles_internal.h"
 #include "wendy_com_msg.pb.h"
 #include "topology_record.h"
+#include "mesh_topology.h"
 #include "catalog_node.h"
 #include "certificate_fetch.h"
 #include "certificate_store.h"
@@ -2599,6 +2600,27 @@ bool wnrs_carrier_observation(const struct wnrs *s, int64_t now,
     return true;
 }
 #endif
+bool wnrs_direct_link(const struct wnrs *s, struct wn_direct_link *row)
+{
+    if (!s || !s->attached)
+        return false;
+    row->id = s->link;
+    if (s->operator_peer) {
+        const char *suffix = strstr(s->operator_peer->principal, "/operator/");
+        row->operator_suffix = suffix ? suffix + strlen("/operator/") : "";
+        memcpy(row->uuid, s->operator_instance, 16);
+    } else if (wn_uuid_parse(s->identity.peer, row->uuid)) {
+        row->id = 0; /* A malformed identity invalidates the entire sample. */
+    }
+    const struct wb_engine *babel = &s->node->core.babel;
+    for (size_t i = 0; i < babel->links_capacity; ++i)
+        if (babel->links[i].config.id == s->link) {
+            row->cost = babel->links[i].config.cost;
+            break;
+        }
+    return true;
+}
+
 uint64_t wnrs_link_id(const struct wnrs *s)
 {
     return s->link;

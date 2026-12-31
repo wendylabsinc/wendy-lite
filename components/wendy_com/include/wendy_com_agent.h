@@ -2,6 +2,7 @@
 #define WENDY_COM_AGENT_H
 
 #include <stdint.h>
+#include <stddef.h>
 
 #ifdef __cplusplus
 extern "C" {

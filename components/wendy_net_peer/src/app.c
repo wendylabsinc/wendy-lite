@@ -696,7 +696,8 @@ static int app_step(struct app_flow *f, int64_t now)
             wnad_handshake_release(f);
     }
     }
-    if (wn_rpc_cancelled(f->rpc) || (f->rpc && now >= wn_rpc_deadline(f->rpc)))
+    if (wn_rpc_cancelled(f->rpc) ||
+        (f->rpc && !f->negotiated && now >= wn_rpc_deadline(f->rpc)))
         return -1;
     if (f->state.cancel || !wendy_conf_is_current() || wendy_pki_reset_in_progress() ||
         (f->connection && !wendy_conf_snapshot_current(f->config_generation)))

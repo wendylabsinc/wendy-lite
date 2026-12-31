@@ -19,6 +19,10 @@ struct wcom_bluetooth_power_delegate {
 };
 
 struct wcom_net_delegate {
+    /* On OK the delegate owns the unary response. */
+    WendyComResult (*mesh_topology)(int client, uint32_t request, const uint8_t *peer,
+                                    const WendyComTopologyRequest *query);
+    void (*cancel_topology)(int client, uint32_t request, bool all);
     bool (*confirm_role)(const char *role, uint64_t run, bool *established);
     WendyComResult (*topology)(const WendyComNetTopologyParams *, WendyComNetTopologyPage *);
     /* Releases selected-row public metadata after synchronous response encoding. */

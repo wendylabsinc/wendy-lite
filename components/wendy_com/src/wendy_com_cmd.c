@@ -344,6 +344,8 @@ void wcom_cmd_console_stdin_data(int client_id, const uint8_t *data, size_t size
 
 void wcom_cmd_client_disconnected(int client_id)
 {
+    if (net_delegate && net_delegate->cancel_topology)
+        net_delegate->cancel_topology(client_id, 0, true);
     if (_push_kind != PUSH_NONE && client_id == _pushing_client_id) {
         ESP_LOGW(TAG, "client %d disconnected while pushing, aborting push", client_id);
         enum _push_kind kind = _push_kind;

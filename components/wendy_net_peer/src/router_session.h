@@ -45,6 +45,9 @@ bool wnrs_reclaim_idle(const struct wnrs *, int64_t monotonic_us);
 bool wnrs_carrier_observation(const struct wnrs *, int64_t, struct wn_carrier_observation *);
 #endif
 uint64_t wnrs_link_id(const struct wnrs *);
+struct wn_direct_link;
+/* Actor only. Operator suffix, if any, is borrowed for this turn. */
+bool wnrs_direct_link(const struct wnrs *, struct wn_direct_link *);
 int wnrs_packet_route(struct wnrs *, void *, size_t, bool incoming, uint64_t *outgoing);
 int wnrs_service_action(struct wnrs *, struct wnsc_registry **, unsigned, const void *, size_t,
                         char *, size_t, wnsc_listener_owner, void *);

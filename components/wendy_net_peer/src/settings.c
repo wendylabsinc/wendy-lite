@@ -3,6 +3,7 @@
 #include "wendy_net_espnow_hosted.h"
 #include "topology_record.h"
 #include "wendy_net_roles.h"
+#include "mesh_topology_rpc.h"
 #if CONFIG_WENDY_NET_BLE
 #include "wendy_ble_mesh.h"
 #endif
@@ -445,9 +446,12 @@ esp_err_t wn_settings_init(void)
             .set = set,
             .reply_complete = reply_complete,
             .confirm_role = wn_role_confirm,
+            .mesh_topology = wn_topology_request,
+            .cancel_topology = wn_topology_cancel,
             .topology = topology,
             .topology_release = wnt_page_release,
         };
+        (void)wn_role_observe_os(WN_TOPOLOGY_ROLE);
         wcom_cmd_set_net_delegate(&delegate);
         loaded = true;
     }

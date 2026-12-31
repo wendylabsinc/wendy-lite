@@ -314,6 +314,44 @@ static void check_confirm(struct wire *wire, int id, bool admitted)
     assert(r.which_data == WendyComResponse_confirm_role_tag && !r.data.confirm_role.ready);
 }
 
+static int deferred;
+static WendyComResult read_graph(int client, uint32_t request, const uint8_t *peer,
+                                 const WendyComTopologyRequest *query)
+{
+    assert(request == 4480);
+    assert(!query->watch);
+    if (query->which_scope == WendyComTopologyRequest_direct_tag)
+        assert(peer && peer[0] == 7 && query->scope.direct.collector_run == 44);
+    else
+        assert(!peer && query->which_scope == WendyComTopologyRequest_full_tag);
+    deferred = client;
+    return WendyComResult_WENDY_COM_RESULT_OK;
+}
+
+static void check_graph(struct wire *wire, int id, pb_size_t allowed)
+{
+    WendyComMessage msg = WendyComMessage_init_zero;
+    msg.which_msg = WendyComMessage_command_tag;
+    msg.msg.command.request_id = 4480;
+    msg.msg.command.which_params = WendyComCommand_mesh_topology_tag;
+    WendyComTopologyRequest *q = &msg.msg.command.params.mesh_topology;
+    for (unsigned i = 0; i < 4; ++i) {
+        deferred = 0;
+        q->which_scope = i == 0 ? 0 : i == 3 ? WendyComTopologyRequest_full_tag
+                                              : WendyComTopologyRequest_direct_tag;
+        q->scope.direct.collector_run = i == 2 ? 44 : 0;
+        WendyComMessage r = exchange(wire, id, 0, &msg);
+        if (i < 2 || q->which_scope != allowed) {
+            assert(!deferred && r.msg.response.result == WendyComResult_WENDY_COM_RESULT_BAD_STATE);
+            continue;
+        }
+        assert(deferred && !wire->output_size);
+        /* The topology worker has not produced its response yet. USB
+         * exchanges and other channels must still be able to make progress. */
+        check_ping_reply(wire, id, 0);
+    }
+}
+
 int main(void)
 {
     static struct wcom_state_change_handler observer = {.func = connected};
@@ -345,9 +383,10 @@ int main(void)
     int device = wcom_add_socket_link_with_permission(&ops, &wire, NULL, expected_permission);
     assert(device > 0 && connection_callbacks == 1);
     handshake(&wire, device);
-    static const struct wcom_net_delegate net = {.confirm_role = confirm};
+    static const struct wcom_net_delegate net = {.confirm_role = confirm, .mesh_topology = read_graph};
     wcom_cmd_set_net_delegate(&net);
     check_confirm(&wire, device, false);
+    check_graph(&wire, device, 0);
     check_device_commands(&wire, device, 0);
     channel_state(&wire, device, 7, true);
     check_device_commands(&wire, device, 7);
@@ -373,6 +412,7 @@ int main(void)
     assert(mesh > 0);
     handshake(&wire, mesh);
     check_confirm(&wire, mesh, true);
+    check_graph(&wire, mesh, WendyComTopologyRequest_direct_tag);
     check_device_commands(&wire, mesh, 0);
     wcom_remove_link(mesh);
 
@@ -382,6 +422,7 @@ int main(void)
     assert(full != device && wcom_link_get_permission(full) == expected_permission);
     handshake(&wire, full);
     check_confirm(&wire, full, false);
+    check_graph(&wire, full, WendyComTopologyRequest_full_tag);
     unsigned initial_management = management_calls;
     assert(command(&wire, full, 0, WendyComCommand_app_start_tag) == WendyComResult_WENDY_COM_RESULT_OK);
     assert(management_calls == initial_management + 1);
